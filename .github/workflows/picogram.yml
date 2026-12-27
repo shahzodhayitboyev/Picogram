@@ -1,0 +1,54 @@
+name: Picogram APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: SDK va NDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.2'
+      - name: Picogramga aylantirish
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          python3 picogram/apply.py
+      - name: Imzo kaliti
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > TMessagesProj/config/release.keystore
+            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+            sed -i '/^RELEASE_/d' gradle.properties
+          else
+            echo "::warning::Ochiq test kaliti bilan imzolanyapti. Tarqatishdan oldin o'z kalitingizni qo'shing."
+          fi
+      - name: APK yig'ish
+        run: gradle :TMessagesProj_App:assembleAfatRelease --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Picogram-APK
+          path: TMessagesProj_App/build/outputs/apk/**/*.apk
+          if-no-files-found: error
