@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "212161822304",
+    "project_id": "picogram-e9df0",
+    "storage_bucket": "picogram-e9df0.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:212161822304:android:c329ecf3fce93c157d4d05",
+        "android_client_info": {
+          "package_name": "org.picogram.messenger"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBllgEBR41tp9zAn2yTn3FrnzBE1iB99qg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

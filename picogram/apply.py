@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""Telegram manbasini build paytida Picogramga aylantiradi (repo ildizidan ishga tushiriladi)."""
+import copy, json, os, re, shutil
+from pathlib import Path
+R = Path("."); M = R/"TMessagesProj/src/main"; RES = M/"res"; J = M/"java/org/telegram"
+PKG = "org.picogram.messenger"; NAVY = "#FFFFFF"
+
+def edit(f, old, new, regex=False, need=True):
+    s = f.read_text(encoding="utf-8")
+    s2, n = re.subn(old if regex else re.escape(old), new if regex else (lambda m: new), s)
+    assert n or not need, f"{f}: topilmadi: {old}"
+    f.write_text(s2, encoding="utf-8")
+
+# 1. Paket nomi
+edit(R/"gradle.properties", r"(?m)^APP_PACKAGE=.*$", "APP_PACKAGE="+PKG, True)
+# eski mijozlar qoladi (kutubxona moduliga kerak), Picogram paketi qo'shiladi
+for f in R.glob("TMessagesProj*/google-services.json"):
+    g = json.loads(f.read_text())
+    for c in list(g["client"]):
+        n = copy.deepcopy(c); info = n["client_info"]["android_client_info"]
+        if info["package_name"].startswith("org.telegram.messenger"):
+            info["package_name"] = info["package_name"].replace("org.telegram.messenger", PKG)
+            g["client"].append(n)
+    f.write_text(json.dumps(g, indent=2))
+for n in ("auth", "sync_contacts", "auth_menu"):
+    edit(RES/f"xml/{n}.xml", '"org.telegram.messenger"', f'"{PKG}"')
+edit(J/"messenger/ContactsController.java", '"org.telegram.messenger"', f'"{PKG}"')
+
+edit(R/"gradle.properties", r"(?m)^APP_VERSION_NAME=.*$", "APP_VERSION_NAME=1.3.7", True)
+
+# 2. API kalitlari va fork sozlamalari
+bv = J/"messenger/BuildVars.java"
+api_id = os.environ.get("TELEGRAM_API_ID", "").strip()
+api_hash = os.environ.get("TELEGRAM_API_HASH", "").strip()
+if api_id and api_hash:
+    edit(bv, r"APP_ID = \d+;", f"APP_ID = {int(api_id)};", True)
+    edit(bv, r'APP_HASH = "[^"]*";', f'APP_HASH = "{api_hash}";', True)
+else:
+    print("::warning::API kalitlari berilmadi: manbadagi ochiq test kalitlari ishlatiladi. Faqat sinov uchun!")
+for flag in ("CHECK_UPDATES", "SUPPORTS_PASSKEYS", "SUPPORTS_FPNV"):
+    edit(bv, flag+" = true", flag+" = false")
+
+# 3. Faqat v7a + v8a
+ABI = 'abiFilters "armeabi-v7a", "arm64-v8a"'
+edit(R/"TMessagesProj_App/build.gradle", r'abiFilters "armeabi-v7a".*', ABI, True)
+edit(R/"TMessagesProj/build.gradle", r"(defaultConfig \{\s*\n\s*minSdk 23)", r"\1\n        ndk { "+ABI+" }", True)
+
+# 4. Ranglar (ikonka ko'ki)
+tc = J/"ui/ActionBar/ThemeColors.java"
+edit(tc, r"TELEGRAM_COLOR = 0x\w+;", "TELEGRAM_COLOR = 0xFF0A7CFF;", True)
+edit(tc, r"TELEGRAM_COLOR_TEXT = 0x\w+;", "TELEGRAM_COLOR_TEXT = 0xFF0066D9;", True)
+edit(tc, "0xff65a9e0", "0xff0a7cff", need=False)
+edit(tc, "0xff1f6fd6", "0xff0a7cff", need=False)
+
+# 5. Matnlardagi "Telegram" -> "Picogram" (havolalar o'zgarmaydi)
+WORD = re.compile(r"(?<![/.\-_])Telegram(?![\-_]|\.org)")
+for f in RES.glob("values*/*.xml"):
+    s = f.read_text(encoding="utf-8")
+    s = re.sub(r">[^<]+<", lambda m: WORD.sub("Picogram", m.group(0)), s)
+    if f.name == "strings.xml" and f.parent.name == "values":
+        s = re.sub(r'(<string name="TelegramVersion">)[^<]*', r"\1Picogram %1$s", s)
+    f.write_text(s, encoding="utf-8")
+LIT = re.compile(r'"(?:\\.|[^"\\\n])*"')
+def lit(m):
+    t = m.group(0)
+    if "://" in t or "window." in t: return t
+    return WORD.sub("Picogram", t).replace("Picogram-Android/", "Picogram/")
+for f in (M/"java").rglob("*.java"):
+    s = f.read_text(encoding="utf-8", errors="surrogateescape")
+    s2 = LIT.sub(lit, s)
+    if s2 != s: f.write_text(s2, encoding="utf-8", errors="surrogateescape")
+
+# 6. Serverdan keladigan tarjimalar ham almashsin
+lc = J/"messenger/LocaleController.java"
+edit(lc, "private String getStringV2(", '''private static String brand(String v) {
+        return v == null ? null : v.replaceAll("(?<![/.@_-])Telegram(?![_-]|\\\\.org)", "Picogram");
+    }
+
+    private String getStringV2(String key, @StringRes int stringRes, String fallback) {
+        return brand(getStringRaw(key, stringRes, fallback));
+    }
+
+    private String getStringRaw(''')
+edit(lc, "String value = getInstance().localizationExternal.getByResName(key);",
+     "String value = brand(getInstance().localizationExternal.getByResName(key));")
+edit(lc, r"(BuildVars\.USE_CLOUD_STRINGS \? )(getInstance\(\)\.localizationExternal\.getByResName\([^()]*\))", r"\1brand(\2)", True)
+
+# 7. Ikonka
+for d in RES.glob("mipmap*"):
+    for f in d.glob("*.png"):
+        if f.name.startswith("ic_launcher") or re.match(r"icon_\d_launcher", f.name):
+            shutil.copy2("picogram/icon.png", f)
+(RES/"drawable-nodpi").mkdir(exist_ok=True)
+shutil.copy2("picogram/fg.png", RES/"drawable-nodpi/picogram_fg.png")
+shutil.copy2("picogram/icon.png", RES/"drawable-nodpi/picogram_logo.png")
+NS = 'xmlns:android="http://schemas.android.com/apk/res/android"'
+(RES/"values/picogram.xml").write_text(f'<resources><color name="picogram_navy">{NAVY}</color></resources>\n')
+for f in (RES/"mipmap-anydpi-v26").glob("*.xml"):
+    f.write_text(f'<adaptive-icon {NS}><background android:drawable="@color/picogram_navy"/><foreground android:drawable="@drawable/picogram_fg"/></adaptive-icon>\n')
+
+# 8. Splash screen
+(RES/"drawable/picogram_splash.xml").write_text(f'<layer-list {NS}><item><color android:color="{NAVY}"/></item><item android:gravity="center" android:width="128dp" android:height="128dp"><bitmap android:gravity="fill" android:src="@drawable/picogram_logo"/></item></layer-list>\n')
+found = 0
+for f in RES.glob("values*/styles.xml"):
+    s = f.read_text(encoding="utf-8")
+    def style(m):
+        global found; found += 1
+        body = re.sub(r'\s*<item name="android:(windowBackground|windowSplashScreenBackground|windowSplashScreenAnimatedIcon)">[^<]*</item>', "", m.group(2))
+        add = '\n        <item name="android:windowBackground">@drawable/picogram_splash</item>'
+        if f.parent.name == "values-v31":
+            add += f'\n        <item name="android:windowSplashScreenBackground">{NAVY}</item>\n        <item name="android:windowSplashScreenAnimatedIcon">@drawable/picogram_fg</item>'
+        return m.group(1)+add+body+m.group(3)
+    f.write_text(re.sub(r'(<style name="Theme\.TMessages\.Start"[^>]*>)(.*?)(</style>)', style, s, flags=re.S), encoding="utf-8")
+assert found, "splash style topilmadi"
+# 9. Logotip, kirish animatsiyasi, bildirishnoma belgisi
+for src in Path("picogram/res").rglob("*.*"):
+    rel = src.relative_to("picogram/res")
+    if rel.parts[0] != "raw":
+        # bir xil nomli eski resurslar o'chiriladi (takror resurs xatosi bo'lmasin)
+        for d in RES.glob("drawable*"):
+            for old in d.glob(src.stem + ".*"):
+                if d.name == rel.parts[0] or d.name == "drawable":
+                    old.unlink()
+    (RES/rel).parent.mkdir(exist_ok=True)
+    shutil.copy2(src, RES/rel)
+
+# 10. Yordam va FAQ havolalari
+SUPPORT_URL = "https://github.com/hayitboye"
+for f in RES.glob("values*/strings.xml"):
+    s = f.read_text(encoding="utf-8")
+    s = re.sub(r'https://telegram\.org/faq[^<"\\]*', SUPPORT_URL, s)
+    s = s.replace("https://t.me/TelegramTips", SUPPORT_URL)
+    f.write_text(s, encoding="utf-8")
+# 11. Sozlamalar pastidagi nom va versiya (server tarjimasiga bog'liq bo'lmaydi)
+n_total = 0
+for f in (M/"java").rglob("*.java"):
+    s = f.read_text(encoding="utf-8", errors="surrogateescape")
+    s2, n = re.subn(r'(?:LocaleController\.)?formatString\((?:"\w+",\s*)?R\.string\.TelegramVersion,\s*', '("Picogram " + ', s)
+    if n:
+        f.write_text(s2, encoding="utf-8", errors="surrogateescape"); n_total += n
+assert n_total, "versiya satri topilmadi"
+# 12. Yashirin chatlar
+shutil.copy2("picogram/HiddenChats.java", J/"messenger/HiddenChats.java")
+mc = J/"messenger/MessagesController.java"
+lists = "dialogsServerOnly dialogsCanAddUsers dialogsMyGroups dialogsMyChannels dialogsChannelsOnly dialogsGroupsOnly dialogsUsersOnly dialogsForBlock dialogsForward dialogsUnreadOnly".split()
+calls = "".join(f"\n        HiddenChats.filterDialogs(currentAccount, {n});" for n in lists)
+edit(mc, "public void sortDialogs(LongSparseArray<TLRPC.Chat> chatsDict) {", """public void sortDialogs(LongSparseArray<TLRPC.Chat> chatsDict) {
+        sortAllDialogs(chatsDict);""" + calls + """
+        for (int i = 0; i < dialogsByFolder.size(); i++) {
+            HiddenChats.filterDialogs(currentAccount, dialogsByFolder.valueAt(i));
+        }
+        for (DialogFilter filter : selectedDialogFilter) {
+            if (filter != null) {
+                HiddenChats.filterDialogs(currentAccount, filter.dialogs);
+                HiddenChats.filterDialogs(currentAccount, filter.dialogsForward);
+            }
+        }
+    }
+
+    private void sortAllDialogs(LongSparseArray<TLRPC.Chat> chatsDict) {""")
+nc = J/"messenger/NotificationsController.java"
+edit(nc, r"(public void processNewMessages\([^\n]*\{\n)", r"\1        messageObjects = HiddenChats.filterMessages(currentAccount, messageObjects);" + "\n", True)
+# parametr lambdalarda ishlatiladi: o'zgartirilgan qiymat alohida final nomga o'tadi
+edit(nc, "ArrayList<MessageObject> messageObjects, boolean isLast, boolean isFcm, CountDownLatch countDownLatch) {\n        messageObjects = HiddenChats.filterMessages(currentAccount, messageObjects);",
+     "ArrayList<MessageObject> allMessages, boolean isLast, boolean isFcm, CountDownLatch countDownLatch) {\n        final ArrayList<MessageObject> messageObjects = HiddenChats.filterMessages(currentAccount, allMessages);")
+edit(nc, r"(public void processLoadedUnreadMessages\([^\n]*\{\n)", r"\1        HiddenChats.filterUnread(currentAccount, dialogs, messages, push);" + "\n", True)
+sa = J/"ui/Adapters/DialogsSearchAdapter.java"
+edit(sa, r"(private void updateSearchResults\([^\n]*\{\n\s*AndroidUtilities\.runOnUIThread\(\(\) -> \{\n)", r"\1            org.telegram.messenger.HiddenChats.filterSearch(currentAccount, result, names);" + "\n", True)
+sc = J/"ui/Stories/DialogStoriesCell.java"
+edit(sc, "addView(telegramLogoView, LayoutHelper.createFrame(90, 22));", """addView(telegramLogoView, LayoutHelper.createFrame(90, 22));
+        android.view.View.OnLongClickListener hiddenOpener = v -> {
+            org.telegram.messenger.HiddenChats.open(fragment);
+            return true;
+        };
+        telegramLogoView.setOnLongClickListener(hiddenOpener);
+        titleView.setOnLongClickListener(hiddenOpener);""")
+print("Picogram tayyor")
+
+# 13. Kirish (login) oynasi: ko'k doira o'rniga doira shaklidagi ilova ikonkasi
+edit(J/"ui/IntroActivity.java", "c.drawCircle(size / 2f, size / 2f, size / 2f, paint);", """android.graphics.Bitmap logo = android.graphics.BitmapFactory.decodeResource(ApplicationLoader.applicationContext.getResources(), R.drawable.picogram_intro);
+                logo = android.graphics.Bitmap.createScaledBitmap(logo, size, size, true);
+                paint.setShader(new android.graphics.BitmapShader(logo, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP));
+                c.drawCircle(size / 2f, size / 2f, size / 2f, paint);""")
+
+# 14. Butun ilova ranglari ikonkaga moslanadi (yorqin ko'k)
+import colorsys
+HUE = 211/360
+
+def recolor(c, out):
+    a = c >> 24 & 255
+    h, s, v = colorsys.rgb_to_hsv((c >> 16 & 255)/255, (c >> 8 & 255)/255, (c & 255)/255)
+    blue = 190 <= h*360 <= 225 and s >= 0.35 and v >= 0.45
+    green = out and 70 <= h*360 <= 175 and s >= 0.05 and v >= 0.3   # chiquvchi xabarlar
+    if not (blue or green):
+        return c
+    if blue:
+        s, v = min(1, s*1.15), min(1, v*1.08)
+    r, g, b = (round(x*255) for x in colorsys.hsv_to_rgb(HUE, s, v))
+    return a << 24 | r << 16 | g << 8 | b
+
+def java_line(line):
+    out = "key_chat_out" in line
+    return re.sub(r"0x[0-9a-fA-F]{8}\b", lambda m: "0x%08x" % recolor(int(m.group(0), 16), out), line)
+
+tc.write_text("".join(java_line(l) for l in tc.read_text(encoding="utf-8").splitlines(True)), encoding="utf-8")
+
+def theme_line(m):
+    key, val = m.group(1), m.group(2)
+    n = int(val[1:], 16) if val.startswith("#") else int(val) & 0xffffffff
+    if val.startswith("#") and len(val) == 7:
+        n |= 0xff000000
+    new = recolor(n, key.startswith("chat_out"))
+    if new == n:
+        return m.group(0)
+    return f"{key}={new - (1 << 32) if new >= 1 << 31 else new}"
+
+for f in (M/"assets").glob("*.attheme"):
+    s = f.read_bytes().decode("utf-8", "surrogateescape")
+    s = re.sub(r"(?m)^(\w+)=(-?\d+|#[0-9a-fA-F]{6,8})(?=\r?$)", theme_line, s)
+    f.write_bytes(s.encode("utf-8", "surrogateescape"))
+print("Ranglar moslandi")
+
+# 15. Kuchsiz telefonlar: 3 GB va undan kam xotira "past" toifaga kiradi (yengil rejim o'zi yoqiladi)
+edit(J/"messenger/SharedConfig.java", "ram != -1 && ram < 2L * 1024L * 1024L * 1024L", "ram != -1 && ram < 3300L * 1024L * 1024L")
+print("Yengil rejim sozlandi")
+
+# 16. Qo'shimcha funksiyalar
+shutil.copy2("picogram/PicogramTools.java", J/"messenger/PicogramTools.java")
+
+# trafik tejash: avtomatik yuklash o'chadi (foydalanuvchi sozlamalari o'zgarmaydi)
+dc = J/"messenger/DownloadController.java"
+for sig, val in ((r"public boolean canDownloadMedia\(", "false"), (r"private int canDownloadMediaInternal\(", "0"),
+                 (r"public int canDownloadMedia\(", "0"), (r"public int getCurrentDownloadMask\(", "0")):
+    edit(dc, r"(?m)^([ \t]*" + sig + r"[^\n]*\{\n)", r"\1        if (PicogramTools.dataSaver()) return " + val + ";\n", True)
+
+# yuztuban qo'yganda qulflash
+la = J/"ui/LaunchActivity.java"
+edit(la, r"(protected void onResume\(\) \{\s*super\.onResume\(\);\n)", r"""\1        org.telegram.messenger.PicogramTools.startFlip(() -> {
+            if (SharedConfig.passcodeHash.length() == 0) {
+                moveTaskToBack(true);
+            } else if (!SharedConfig.appLocked) {
+                showPasscodeActivity(true, false, -1, -1, null, null);
+                UserConfig.getInstance(currentAccount).saveConfig(false);
+            }
+        });
+""", True)
+edit(la, r"(protected void onPause\(\) \{\s*super\.onPause\(\);\n)", r"\1        org.telegram.messenger.PicogramTools.stopFlip();\n", True)
+
+# muallifsiz yuborish
+ca = J/"ui/ChatActivity.java"
+edit(ca, "public final static int OPTION_FORWARD = 2;", """public final static int OPTION_FORWARD = 2;
+    public final static int OPTION_PICOGRAM_FORWARD = 990;""")
+edit(ca, r"([ \t]*)options\.add\(OPTION_FORWARD\);\s*\n\s*icons\.add\(R\.drawable\.msg_forward\);\n", r"""\g<0>\1items.add("Muallifsiz yuborish");
+\1options.add(OPTION_PICOGRAM_FORWARD);
+\1icons.add(R.drawable.msg_forward);
+""", True)
+edit(ca, r"([ \t]*)case OPTION_FORWARD:\n(?=\s*case OPTION_REPLY:)", r"\g<0>\1case OPTION_PICOGRAM_FORWARD:\n", True)
+edit(ca, r"([ \t]*)case OPTION_FORWARD: \{\n", r"\1case OPTION_PICOGRAM_FORWARD:\n\g<0>", True)
+edit(ca, r'([ \t]*)args\.putInt\("messagesCount", 1\);\n(?=\s*args\.putInt\("hasPoll", forwardingMessage)', r'\g<0>\1args.putBoolean("picogramNoAuthor", option == OPTION_PICOGRAM_FORWARD);\n', True)
+edit(ca, "if (!fragment.isQuote && (dids.size() > 1 || dids.get(0).dialogId == getUserConfig().getClientUserId()", """final boolean noAuthor = fragment.getArguments() != null && fragment.getArguments().getBoolean("picogramNoAuthor", false);
+        if (!fragment.isQuote && (noAuthor || dids.size() > 1 || dids.get(0).dialogId == getUserConfig().getClientUserId()""")
+edit(ca, "sendMessage(fmessages, did, false, false, notify, scheduleDate, scheduleRepeatPeriod,", "sendMessage(fmessages, did, noAuthor, false, notify, scheduleDate, scheduleRepeatPeriod,")
+print("Funksiyalar qo'shildi")
+
+# 17. Shrift
+for n in ("PicogramFonts", "FontPaint"):
+    shutil.copy2(f"picogram/{n}.java", J/f"messenger/{n}.java")
+for f in Path("picogram/fonts").iterdir():
+    shutil.copy2(f, M/"assets/fonts"/f.name)
+(M/"res/font").mkdir(exist_ok=True)
+for f in Path("picogram/res/font").iterdir():
+    shutil.copy2(f, M/"res/font"/f.name)
+(M/"res/values/picogram_fonts.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="PicogramFontJakarta"><item name="android:fontFamily" tools:targetApi="26" xmlns:tools="http://schemas.android.com/tools">@font/pg_j</item></style>
+    <style name="PicogramFontVietnam"><item name="android:fontFamily" tools:targetApi="26" xmlns:tools="http://schemas.android.com/tools">@font/pg_v</item></style>
+</resources>
+""", encoding="utf-8")
+
+count = 0
+for f in (M/"java/org/telegram").rglob("*.java"):
+    if f.name == "FontPaint.java":
+        continue
+    s = f.read_bytes().decode("utf-8", "surrogateescape")
+    s, n = re.subn(r"\bnew\s+(?:android\.text\.)?TextPaint\s*\(", "new org.telegram.messenger.FontPaint(", s)
+    if n:
+        f.write_bytes(s.encode("utf-8", "surrogateescape"))
+        count += n
+au = J/"messenger/AndroidUtilities.java"
+edit(au, r"(public static Typeface getTypeface\(String assetPath\) \{\n)", r"\1        assetPath = PicogramFonts.map(assetPath);\n", True)
+edit(au, "if (SharedConfig.useSystemBoldFont && Build.VERSION.SDK_INT", "if (PicogramFonts.selected() == 0 && SharedConfig.useSystemBoldFont && Build.VERSION.SDK_INT")
+edit(J/"ui/LaunchActivity.java", r"(protected void onCreate\(Bundle savedInstanceState\) \{\n)", r"\1        org.telegram.messenger.PicogramFonts.apply(this);\n", True)
+print("Shrift qo'shildi:", count)
+
+# 18. Qo'shimcha funksiyalar Sozlamalar bo'limida; "Picogram" yozuvini bosib turish yashirin chatlarni ochadi
+sa = J/"ui/SettingsActivity.java"
+edit(sa, r"([ \t]*)items\.add\(SettingCell\.Factory\.of\(10, [^\n]*\n", r"""\g<0>\1items.add(SettingCell.Factory.of(990, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, R.drawable.settings_features, "Picogram funksiyalari"));
+""", True)
+edit(sa, r"(private void onClick\(UItem item, View view, int position, float x, float y\) \{\n)", r"""\1        if (item.id == 990) {
+            org.telegram.messenger.PicogramTools.open(this);
+            return;
+        }
+""", True)
+print("Sozlamalar bandi qo'shildi")
+
+# 19. Chat ro'yxati kartalar ko'rinishida, chiquvchi xabarlar gradientli
+dlg = J/"ui/Cells/DialogCell.java"
+edit(dlg, r"([ \t]*)float cornersRadius = dp\(8\) \* cornerProgress;\n", r"""\g<0>\1{
+\1    android.graphics.Paint card = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+\1    card.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourcesProvider));
+\1    card.setAlpha((int) (18 * (1f - rightFragmentOpenedProgress)));
+\1    rect.set(dp(6), dp(3), getMeasuredWidth() - dp(6), AndroidUtilities.lerp(getMeasuredHeight(), getCollapsedHeight(), rightFragmentOpenedProgress) - dp(3));
+\1    rect.offset(0, -translateY + collapseOffset);
+\1    canvas.drawRoundRect(rect, dp(18), dp(18), card);
+\1}
+""", True)
+edit(dlg, r"if \(useSeparator\) \{(?=\s*int left;)", "if (useSeparator && rightFragmentOpenedProgress > 0) {", True)
+
+blue = M/"assets/bluebubbles.attheme"
+s = blue.read_bytes().decode("utf-8", "surrogateescape")
+if not re.search(r"(?m)^chat_outBubbleGradient=", s):
+    argb = lambda c: c - (1 << 32)
+    s, n = re.subn(r"(?m)^chat_outBubble=.*$", f"chat_outBubble={argb(0xffdceaff)}\nchat_outBubbleGradient={argb(0xffd3f6ff)}", s)
+    blue.write_bytes(s.encode("utf-8", "surrogateescape"))
+print("Chat ko'rinishi yangilandi:", n)
+
+# 20. Profil bezagi (faqat shu qurilmada)
+shutil.copy2("picogram/PicogramColors.java", J/"messenger/PicogramColors.java")
+edit(J/"ui/SettingsActivity.java", r"([ \t]*)avatarDrawable\.setInfo\(user\);\n(?=\s*avatarView\.setForUserOrChat)", r"\g<0>\1org.telegram.messenger.PicogramColors.decorate(topView, avatarContainer);\n", True)
+edit(J/"ui/ProfileActivity.java", r"([ \t]*)if \(hasEmoji && !capturing\) \{\n(?=\s*final float loadedScale)", r"""\1if (chatId == 0) {
+\1    org.telegram.messenger.PicogramColors.draw(canvas, getMeasuredWidth(), y1, currentAccount, userId, this);
+\1}
+\g<0>""", True)
+print("Profil bezagi qo'shildi")
+
+# 21. Firebase: o'z google-services.json va profil ranglarini ulashish
+import json
+cfg = json.loads(Path("picogram/google-services.json").read_text(encoding="utf-8"))
+client = next(c for c in cfg["client"] if c["client_info"]["android_client_info"]["package_name"] == PKG)
+shutil.copy2("picogram/google-services.json", R/"TMessagesProj_App/google-services.json")
+cloud = Path("picogram/PicogramCloud.java").read_text(encoding="utf-8")
+cloud = cloud.replace("@API_KEY@", client["api_key"][0]["current_key"]).replace("@PROJECT_ID@", cfg["project_info"]["project_id"])
+(J/"messenger/PicogramCloud.java").write_text(cloud, encoding="utf-8")
+print("Firebase ulandi:", cfg["project_info"]["project_id"])
+
+# 22. Sozlamalarda "Picogram hamjamiyati"
+edit(sa, r"([ \t]*)items\.add\(SettingCell\.Factory\.of\(990, [^\n]*\n", r"""\g<0>\1items.add(SettingCell.Factory.of(991, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_ask, "Picogram hamjamiyati"));
+""", True)
+edit(sa, r"([ \t]*)if \(item\.id == 990\) \{\n", r"""\1if (item.id == 991) {
+\1    getMessagesController().openByUserName("picogram_org", this, 1);
+\1    return;
+\1}
+\g<0>""", True)
+print("Hamjamiyat bandi qo'shildi")
+
+# 23. Picogram Premium
+owner = os.environ.get("ADMIN_TELEGRAM_ID", "").strip()
+if not re.fullmatch(r"[0-9]{5,20}", owner):
+    print("::warning::ADMIN_TELEGRAM_ID berilmadi: doimiy Premium egasi yo'q")
+    owner = ""
+code = Path("picogram/PicogramPremium.java").read_text(encoding="utf-8")
+(J/"messenger/PicogramPremium.java").write_text(code.replace("@ADMIN_ID@", owner), encoding="utf-8")
+shutil.copy2("picogram/PicogramPremiumActivity.java", J/"ui/PicogramPremiumActivity.java")
+for name, a, b in (("hero", "#0A7CFF", "#8E2DE2"), ("colors", "#8E0038", "#DC1FFF"), ("live", "#00C9A7", "#2575FC"), ("ring", "#F7971E", "#FFD200")):
+    (RES/f"drawable/pgp_{name}.xml").write_text(f'<shape {NS}><size android:width="320dp" android:height="{96 if name == "hero" else 40}dp"/><corners android:radius="14dp"/><gradient android:startColor="{a}" android:endColor="{b}"/></shape>\n')
+edit(sa, r"([ \t]*)items\.add\(SettingCell\.Factory\.of\(990, [^\n]*\n", r"""\1items.add(SettingCell.Factory.of(992, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, R.drawable.settings_features, "Picogram Premium"));
+\g<0>""", True)
+edit(sa, r"([ \t]*)if \(item\.id == 990\) \{\n", r"""\1if (item.id == 992) {
+\1    presentFragment(new PicogramPremiumActivity());
+\1    return;
+\1}
+\g<0>""", True)
+print("Premium qo'shildi")
