@@ -7,6 +7,10 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [Oddiy, Lite]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,6 +42,7 @@ jobs:
           gradle-version: '9.9.2'
       - name: Picogramga aylantirish
         env:
+          PICOGRAM_LITE: ${{ matrix.variant == 'Lite' && '1' || '' }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           ADMIN_TELEGRAM_ID: ${{ secrets.ADMIN_TELEGRAM_ID }}
@@ -67,6 +72,6 @@ jobs:
         run: cd "${SRC:-.}" && gradle :TMessagesProj_App:assembleAfatRelease --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: Picogram-APK
+          name: Picogram-${{ matrix.variant }}-APK
           path: ${{ env.SRC || '.' }}/TMessagesProj_App/build/outputs/apk/**/*.apk
           if-no-files-found: error

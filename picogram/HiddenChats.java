@@ -57,6 +57,8 @@ public class HiddenChats {
         if (hidden) s.add(Long.toString(dialogId)); else s.remove(Long.toString(dialogId));
         prefs().edit().putStringSet(key(account), s).commit();
         cache.remove(key(account));
+        // yashirilganda oldin chiqqan bildirishnoma ham o'chadi
+        if (hidden) NotificationsController.getInstance(account).removeNotificationsForDialog(dialogId);
         MessagesController controller = MessagesController.getInstance(account);
         controller.sortDialogs(null);
         NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.dialogsNeedReload);
@@ -68,10 +70,40 @@ public class HiddenChats {
         if (!s.isEmpty()) list.removeIf(d -> s.contains(d.id));
     }
 
+    public static boolean callsMuted() {
+        return prefs().getBoolean("mute_calls", true);
+    }
+
+    public static boolean storiesMuted() {
+        return prefs().getBoolean("mute_stories", true);
+    }
+
+    static void setCallsMuted(boolean value) {
+        prefs().edit().putBoolean("mute_calls", value).apply();
+    }
+
+    static void setStoriesMuted(boolean value) {
+        prefs().edit().putBoolean("mute_stories", value).apply();
+    }
+
+    public static boolean muteCall(int account, long userId) {
+        return callsMuted() && isHidden(account, userId);
+    }
+
+    public static boolean muteStory(int account, long dialogId) {
+        return storiesMuted() && isHidden(account, dialogId);
+    }
+
+    /** Xabarlar doim yashiriladi, istoriyalar esa sozlamaga qarab. */
+    private static boolean blocks(int account, MessageObject m) {
+        if (m.isStoryPush || m.isStoryReactionPush) return muteStory(account, m.getDialogId());
+        return isHidden(account, m.getDialogId());
+    }
+
     public static ArrayList<MessageObject> filterMessages(int account, ArrayList<MessageObject> list) {
         if (list == null || hidden(account).isEmpty()) return list;
         ArrayList<MessageObject> result = new ArrayList<>(list);
-        result.removeIf(m -> isHidden(account, m.getDialogId()));
+        result.removeIf(m -> blocks(account, m));
         return result;
     }
 
@@ -82,7 +114,7 @@ public class HiddenChats {
             if (dialogs != null) dialogs.remove(id);
         }
         if (messages != null) messages.removeIf(m -> isHidden(account, MessageObject.getDialogId(m)));
-        if (push != null) push.removeIf(m -> isHidden(account, m.getDialogId()));
+        if (push != null) push.removeIf(m -> blocks(account, m));
     }
 
     public static void filterSearch(int account, ArrayList<Object> result, ArrayList<CharSequence> names) {

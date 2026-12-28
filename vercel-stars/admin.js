@@ -1,5 +1,7 @@
 'use strict';
 const { PLANS, DAY, FOREVER_DAYS, MAX_STARS, quiet, getPrices, givePremium, adminId } = require('./plans');
+const { adminStoreButton, adminStoreMessage } = require('./store');
+const { sign } = require('./token');
 
 const TZ = 5 * 3600000; // Toshkent vaqti
 const date = (ms) => new Date(ms + TZ).toISOString().slice(0, 10);
@@ -12,7 +14,8 @@ const menu = { inline_keyboard: [
   [button('⭐ Premium berish', 'a:give'), button('🚫 Olib qo\'yish', 'a:take')],
   [button('💰 Narxlar', 'a:prices'), button('⏳ So\'rovlar', 'a:pending')],
   [button('📋 Premium ro\'yxati', 'a:list'), button('🔎 Tekshirish', 'a:check')],
-  [button('✔️ Tasdiqlangan belgi', 'a:verify')],
+  [button('✔️ Tasdiqlangan belgi', 'a:verify'), button('🛍 Store', 'a:store')],
+  [button('🌐 Veb panel', 'a:web')],
 ] };
 const back = { inline_keyboard: [[button('⬅️ Menyu', 'a:menu')]] };
 const picker = {
@@ -123,6 +126,11 @@ async function adminButton(query, { call, store, keyboard }) {
   const send = (text, reply_markup = back) => call('sendMessage', { chat_id, text, reply_markup });
   const [, action, arg, extra] = query.data.split(':');
   await setState(store, {});
+  if (['store', 'skind', 'spick', 'sadd', 'sitems', 'sdel', 'promo', 'codes'].includes(action)) return adminStoreButton(action, arg, { call, store, send });
+  if (action === 'web') {
+    const host = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    return send(host ? `Admin panel (1 soat amal qiladi, hech kimga bermang):\nhttps://${host}/admin.html#${sign()}` : 'Vercel manzili topilmadi.');
+  }
   if (action === 'menu') return send('🛠 Picogram admin paneli', menu);
   if (action === 'stats') return send(await stats(store), { inline_keyboard: [[button('🔄 Yangilash', 'a:stats')], ...back.inline_keyboard] });
   if (action === 'list') return send(await premiumList(store));
@@ -165,6 +173,7 @@ async function adminMessage(message, { call, store }) {
     await send('Picogram', { remove_keyboard: true });
     return send('🛠 Picogram admin paneli', menu);
   }
+  if (/^(s_|p_)/.test(state.step || '')) return adminStoreMessage(message, state, { call, store, send });
   if (state.step === 'price' && Object.hasOwn(PLANS, state.plan)) {
     const price = /^\d{1,6}$/.test(text) ? Number(text) : 0;
     if (price < 1 || price > MAX_STARS) return send(`1 dan ${MAX_STARS} gacha butun son yuboring.`);

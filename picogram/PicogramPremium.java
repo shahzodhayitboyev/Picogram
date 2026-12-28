@@ -30,6 +30,10 @@ public class PicogramPremium {
     private static final String API = "@API_URL@";
     private static final String BOT = "@BOT@";
 
+    public static String storeUrl() {
+        return API + "/";
+    }
+
     public static boolean botEnabled() {
         return BOT.length() > 0 || starsEnabled();
     }
@@ -211,6 +215,8 @@ public class PicogramPremium {
             }
             JSONObject request = get("/bot_requests/" + userId);
             if (request != null) s.status = string(request.getJSONObject("fields"), "status");
+            // Premium yozuvi tayyor bo'lgach, tanlangan bezaklar qayta yuboriladi
+            if (s.until > System.currentTimeMillis()) PicogramCloud.publish(userId);
             return s;
         }, done);
     }

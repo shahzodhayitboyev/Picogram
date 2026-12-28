@@ -1,6 +1,7 @@
 'use strict';
 const { PLANS, DAY, adminId, quiet, getPrices } = require('./plans');
 const { adminButton, adminMessage } = require('./admin');
+const { getItem, storeMessage, channelPost } = require('./store');
 
 async function tg(method, params) {
   const res = await fetch(`https://api.telegram.org/bot${process.env.BOT_TOKEN}/${method}`, {
@@ -117,7 +118,16 @@ async function grant(store, payment, now = Date.now()) {
 }
 
 async function handleUpdate(update, { call = tg, store = db } = {}) {
+  const post = update.channel_post || update.edited_channel_post;
+  if (post) return channelPost(post, { call, store, edited: !!update.edited_channel_post });
   const query = update.pre_checkout_query;
+  if (query?.invoice_payload.startsWith('item:')) {
+    const [, id] = query.invoice_payload.split(':');
+    const item = await getItem(store(), id);
+    const ok = !!item && query.currency === 'XTR' && query.total_amount === item.stars;
+    await call('answerPreCheckoutQuery', { pre_checkout_query_id: query.id, ok, ...(ok ? {} : { error_message: 'Mahsulot o\'zgargan yoki sotuvdan olingan' }) });
+    return;
+  }
   if (query) {
     const order = parsePayload(query.invoice_payload);
     const ok = !!order && query.currency === 'XTR' && query.total_amount === (await getPrices(store()))[order.plan];
@@ -135,12 +145,13 @@ async function handleUpdate(update, { call = tg, store = db } = {}) {
   if (message?.from?.username && message.chat?.type === 'private') {
     await quiet(Promise.resolve().then(() => store().collection('bot_users').doc(String(message.from.id)).set({ username: message.from.username.toLowerCase() })));
   }
+  if (message?.chat?.type === 'private' && await storeMessage(message, { call, store })) return;
   const wanted = /^\/start prem_(d7|d30|d365)$/.exec(message?.text || '');
-  // Telegram yuboruvchini tasdiqlaydi: faqat egasi admin bo'la oladi
+  // Telegram yuboruvchini tasdiqlaydi: faqat admin ID'si qurilmani admin qila oladi
   const claim = /^\/start adm_([A-Za-z0-9]{20,40})$/.exec(message?.text || '');
   if (claim && process.env.ADMIN_TELEGRAM_ID && String(message.from?.id) === process.env.ADMIN_TELEGRAM_ID.trim()) {
     await store().collection('admins').doc(claim[1]).set({ role: 'admin' });
-    await call('sendMessage', { chat_id: message.chat.id, text: '✅ Admin paneli yoqildi' });
+    await call('sendMessage', { chat_id: message.chat.id, text: '✅ Bu qurilma admin qilindi' });
   } else if (wanted && message.from) {
     await requestPremium(message, wanted[1], { call, store: store() });
   } else if (message?.successful_payment) {

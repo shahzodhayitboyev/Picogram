@@ -7,7 +7,7 @@ module.exports = async (req, res) => {
   if (!secret || req.query.key !== secret) return res.status(401).send('Kalit xato');
   await tg('setWebhook', {
     url: `https://${req.headers.host}/api/webhook`, secret_token: secret,
-    allowed_updates: ['message', 'pre_checkout_query', 'callback_query'],
+    allowed_updates: ['message', 'pre_checkout_query', 'callback_query', 'channel_post', 'edited_channel_post'],
   });
   const admin = (process.env.ADMIN_TELEGRAM_ID || '').trim();
   if (admin) {

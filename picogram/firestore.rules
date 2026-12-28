@@ -36,7 +36,15 @@ service cloud.firestore {
     match /badges/{userId} {
       allow get: if request.auth != null;
     }
+    // sotib olingan bezaklar: faqat server yozadi
+    match /owned/{userId} {
+      allow get: if request.auth != null;
+    }
     match /colors/{userId} {
+      function has(kind, v) {
+        return v == 0 || (exists(/databases/$(database)/documents/owned/$(userId))
+          && v in get(/databases/$(database)/documents/owned/$(userId)).data.get(kind, []));
+      }
       function valid() {
         return request.auth != null
           && userId.matches('[0-9]+')
@@ -51,13 +59,18 @@ service cloud.firestore {
                 && request.resource.data.get('badge', 0) == 0
                 && request.resource.data.get('effect', 0) == 0
                 && request.resource.data.get('ring', 0) == 0)
-              || get(/databases/$(database)/documents/premium_public/$(userId)).data.until > request.time)
+              || get(/databases/$(database)/documents/premium_public/$(userId)).data.until > request.time
+              || ((request.resource.data.color <= 10 || has('color', request.resource.data.color))
+                && has('badge', request.resource.data.get('badge', 0))
+                && has('effect', request.resource.data.get('effect', 0))
+                && has('ring', request.resource.data.get('ring', 0))))
           && request.resource.data.t == request.time;
       }
       allow get: if request.auth != null;
       allow create: if valid();
       allow update: if valid()
         && (resource.data.uid == request.auth.uid
+            || admin()
             || request.time > resource.data.t + duration.value(30, 'd'));
     }
   }

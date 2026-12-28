@@ -316,11 +316,12 @@ public class PicogramColors {
         boolean own = userId == UserConfig.getInstance(account).getClientUserId();
         int[] style = own ? null : PicogramCloud.styleOf(userId, view);
         int index = own ? selected() : style[0];
-        boolean vip = own ? PicogramPremium.isActive(userId) : PicogramCloud.premiumUntil(userId, view) > System.currentTimeMillis();
-        if (index >= FIRST_PREMIUM && !vip) index = 0;
-        int effect = vip ? (own ? effect() : style[2]) : 0;
+        boolean vip = own || PicogramPremium.isOwner(userId) ? PicogramPremium.isActive(userId) : PicogramCloud.premiumUntil(userId, view) > System.currentTimeMillis();
+        if (index >= FIRST_PREMIUM && !vip && !org.telegram.messenger.PicogramCloud.owns(userId, "color", index, view)) index = 0;
+        int effect = own ? effect() : style[2];
+        if (!vip && !org.telegram.messenger.PicogramCloud.owns(userId, "effect", effect, view)) effect = 0;
         if (colors(index) == null && effect == 0) return;
-        boolean live = vip && !lowPerformance() && (!own || option(0));
+        boolean live = (vip || effect > 0) && !lowPerformance() && (!own || option(0));
         if (opacity < 1f) canvas.saveLayerAlpha(0, 0, width, height, (int) (255 * opacity));
         else canvas.save();
         paintBackground(canvas, width, height, index, live, effect, view);
@@ -334,7 +335,7 @@ public class PicogramColors {
         long me = me();
         PicogramCloud.refreshOwn(me);
         header.setBackground(null);
-        avatar.setForeground(ringFor(PicogramPremium.isActive(me), selected(), ring()));
+        avatar.setForeground(ringFor(PicogramPremium.isActive(me) || org.telegram.messenger.PicogramCloud.owns(me, "ring", ring(), avatar), selected(), ring()));
     }
 
     /** Profil sahifasidagi avatar halqasi. */
@@ -342,7 +343,8 @@ public class PicogramColors {
         if (userId <= 0) return;
         boolean own = userId == UserConfig.getInstance(account).getClientUserId();
         int[] style = own ? null : PicogramCloud.styleOf(userId, avatar);
-        boolean vip = own ? PicogramPremium.isActive(userId) : PicogramCloud.premiumUntil(userId, avatar) > System.currentTimeMillis();
+        boolean vip = own || PicogramPremium.isOwner(userId) ? PicogramPremium.isActive(userId) : PicogramCloud.premiumUntil(userId, avatar) > System.currentTimeMillis();
+        vip = vip || org.telegram.messenger.PicogramCloud.owns(userId, "ring", own ? ring() : style[3], avatar);
         Drawable ring = ringFor(vip, own ? selected() : style[0], own ? ring() : style[3]);
         if (ring == null) return;
         ring.setBounds(0, 0, avatar.getWidth(), avatar.getHeight());
@@ -381,7 +383,7 @@ public class PicogramColors {
                 p.setColor(0xffffc83d);
                 int[] sweep = style == 1 ? new int[]{0xffff1f5a, 0xffffd200, 0xff38ef7d, 0xff2575fc, 0xffdc1fff, 0xffff1f5a}
                         : style == 3 ? new int[]{0xff00f0ff, 0x0000f0ff, 0xffff00c8, 0x00ff00c8, 0xff00f0ff}
-                        : style == 4 ? new int[]{0xff0a7cff, 0xff8e2de2, 0xff00d4ff, 0xff0a7cff}
+                        : style == 4 ? new int[]{0xff2f61eb, 0xff8e2de2, 0xff00d4ff, 0xff2f61eb}
                         : style == 0 ? new int[]{0xffffe9a3, 0xffd4a017, 0xfffff6d5, 0xffb8860b, 0xffffe9a3}
                         : style == 6 ? new int[]{0xffff2a00, 0xffffc400, 0xffff6a00, 0xfffff0a0, 0xffff2a00}
                         : style == 7 ? new int[]{0xff4b2a9e, 0xff9f7bff, 0xff4b2a9e}

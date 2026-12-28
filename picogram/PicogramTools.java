@@ -56,7 +56,9 @@ public class PicogramTools {
                 "Keshni tozalash",
                 "Trafik tejash: " + state("saver"),
                 "Shrift: " + PicogramFonts.NAMES[PicogramFonts.selected()],
-                "Profil rangi: " + PicogramColors.NAMES[PicogramColors.selected()]
+                "Profil rangi: " + PicogramColors.NAMES[PicogramColors.selected()],
+                "Yashirin chat qo'ng'iroq bildirishnomasi: " + (HiddenChats.callsMuted() ? "o'chiq" : "yoqilgan"),
+                "Yashirin chat istoriya bildirishnomasi: " + (HiddenChats.storiesMuted() ? "o'chiq" : "yoqilgan")
         };
         AlertDialog.Builder b = new AlertDialog.Builder(activity);
         b.setTitle("Picogram funksiyalari");
@@ -91,12 +93,30 @@ public class PicogramTools {
                 chooseFont(fragment);
             } else if (which == 6) {
                 chooseColor(fragment);
+            } else if (which == 7) {
+                toggleHidden(fragment, HiddenChats.callsMuted(), HiddenChats::setCallsMuted);
+            } else if (which == 8) {
+                toggleHidden(fragment, HiddenChats.storiesMuted(), HiddenChats::setStoriesMuted);
             } else {
                 put("saver", !on("saver"));
                 toast(on("saver") ? "Yoqildi: media avtomatik yuklanmaydi" : "O'chirildi");
             }
         }, 200));
         fragment.showDialog(b.create());
+    }
+
+    private interface Setter {
+        void set(boolean muted);
+    }
+
+    /** Bildirishnomani qayta yoqish uchun PIN so'raladi. */
+    private static void toggleHidden(BaseFragment fragment, boolean muted, Setter setter) {
+        Runnable apply = () -> {
+            setter.set(!muted);
+            toast(muted ? "Bildirishnoma yoqildi" : "Bildirishnoma o'chirildi");
+        };
+        if (muted && HiddenChats.hasPin()) HiddenChats.withPin(fragment, apply);
+        else apply.run();
     }
 
     private static void chooseColor(BaseFragment fragment) {

@@ -8,7 +8,6 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
-import android.text.SpannableString;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
@@ -49,9 +48,10 @@ public class PicogramPremiumActivity extends BaseFragment {
     private boolean claimed;
     private int method; // 0: tanlanmagan, 1: Stars, 2: admin
 
-    private void heading(String value) {
+    private TextView heading(String value) {
         TextView view = text(value, 17, true);
         view.setPadding(AndroidUtilities.dp(6), AndroidUtilities.dp(14), 0, 0);
+        return view;
     }
 
     /** Oq, burchaklari yumaloq guruh. */
@@ -67,18 +67,37 @@ public class PicogramPremiumActivity extends BaseFragment {
         return group;
     }
 
-    private void toggle(LinearLayout group, String title, String about, String key, boolean active) {
+    private void toggle(LinearLayout group, int res, int color, String title, String about, String key, boolean active) {
         TextCheckCell cell = new TextCheckCell(group.getContext());
         cell.setTextAndValueAndCheck(title, about, active && PicogramPlus.on(key), true, true);
         cell.setOnClickListener(v -> {
             if (!active) {
-                toast("🔒 Bu Premium bilan ochiladi");
+                toast("Bu Premium bilan ochiladi");
                 return;
             }
             PicogramPlus.put(key, !PicogramPlus.on(key));
             cell.setChecked(PicogramPlus.on(key));
         });
-        group.addView(cell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        LinearLayout row = new LinearLayout(group.getContext());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(badge(group.getContext(), res, color), LayoutHelper.createLinear(42, 42, 14, 0, 0, 0));
+        row.addView(cell, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+        group.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+    }
+
+    /** Rangli kvadrat ichidagi ikonka. */
+    private View badge(Context context, int res, int color) {
+        android.widget.ImageView image = PicogramIcons.view(context, res, color);
+        image.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+        GradientDrawable back = new GradientDrawable();
+        back.setColor((color & 0x00ffffff) | 0x2a000000);
+        back.setCornerRadius(AndroidUtilities.dp(12));
+        image.setBackground(back);
+        return image;
+    }
+
+    private void icon(TextView view, int res) {
+        view.setText(PicogramIcons.text(view.getContext(), res, view.getText()));
     }
 
     /** Chat menyusidan: Premium berish va foydalanuvchiga xabar yuborish. */
@@ -139,7 +158,7 @@ public class PicogramPremiumActivity extends BaseFragment {
             page.removeAllViews();
             state = result;
             if (result == null) {
-                note("📡 Ulanib bo'lmadi. Internetni tekshiring.");
+                note("Ulanib bo'lmadi. Internetni tekshiring.");
                 button("Qayta urinish", v -> load());
             } else if (mode == ADMIN) {
                 showAdmin();
@@ -159,41 +178,41 @@ public class PicogramPremiumActivity extends BaseFragment {
         hero(owner, active);
 
         if (!owner && "pending".equals(state.status)) {
-            note("⏳ So'rovingiz adminga yetib bordi. Javob bot orqali keladi.");
-            button("🔄  Tekshirib ko'rish", v -> load());
+            note("So'rovingiz adminga yetib bordi. Javob bot orqali keladi.");
+            icon(button("Tekshirib ko'rish", v -> load()), R.drawable.pgi_refresh);
         } else if (!owner && "rejected".equals(state.status)) {
-            note("😕 Oxirgi so'rov qabul qilinmadi. Qayta urinib ko'rishingiz mumkin.");
+            note("Oxirgi so'rov qabul qilinmadi. Qayta urinib ko'rishingiz mumkin.");
         }
 
-        heading("🎨 Profilingizni bezang");
+        icon(heading("Profilingizni bezang"), R.drawable.pgi_sparkle);
         LinearLayout looks = group();
-        feature(looks, "✨", 0xff8e2de2, "Ism yonida belgi", "Toj, olmos, chaqmoq va yana 5 xil");
-        feature(looks, "❄️", 0xff0a9cff, "Jonli fon", "Qor, yulduz, yurak, kometa yog'ib turadi");
-        feature(looks, "🌈", 0xffff7a18, "Avatar halqasi", "Olov, olmos, yulduzli orbita va boshqalar");
+        feature(looks, R.drawable.pgi_sparkle, 0xff8e2de2, "Ism yonida belgi", "Toj, olmos, chaqmoq va yana 5 xil");
+        feature(looks, R.drawable.pgi_snow, 0xff2f61eb, "Jonli fon", "Qor, yulduz, yurak, kometa yog'ib turadi");
+        feature(looks, R.drawable.pgi_ring, 0xffff7a18, "Avatar halqasi", "Olov, olmos, yulduzli orbita va boshqalar");
         gradient(button(active ? "Bezaklarni tanlash  →" : "Bepul sinab ko'rish  →",
                 v -> presentFragment(new PicogramPremiumActivity(STYLE))));
 
-        heading("⚡ Chatda qulaylik");
+        icon(heading("Chatda qulaylik"), R.drawable.pgi_chat);
         LinearLayout tools = group();
-        feature(tools, "💬", 0xff22b573, "Tayyor javoblar", "Chatda ⋮ tugmasini bosing va javobni tanlang");
-        feature(tools, "🔢", 0xff5b6ee1, "Raqamni nusxalash", "Chatda ⋮ tugmasini bosing → Raqamni nusxalash");
-        toggle(tools, "⏱ Soniyali vaqt", "Xabar vaqti 14:05:32 ko'rinishida", "seconds", active);
-        toggle(tools, "📞 Qo'ng'iroqdan oldin so'rash", "Adashib qo'ng'iroq qilib yubormaysiz", "call", active);
+        feature(tools, R.drawable.pgi_chat, 0xff22b573, "Tayyor javoblar", "Chatda ⋮ tugmasini bosing va javobni tanlang");
+        feature(tools, R.drawable.pgi_hash, 0xff5b6ee1, "Raqamni nusxalash", "Chatda ⋮ tugmasini bosing → Raqamni nusxalash");
+        toggle(tools, R.drawable.pgi_clock, 0xffff7a18, "Soniyali vaqt", "Xabar vaqti 14:05:32 ko'rinishida", "seconds", active);
+        toggle(tools, R.drawable.pgi_phone, 0xff22b573, "Qo'ng'iroqdan oldin so'rash", "Adashib qo'ng'iroq qilib yubormaysiz", "call", active);
 
         if (!owner) {
-            heading(active ? "⏳ Muddatni uzaytirish" : "🚀 Premiumni yoqish");
+            icon(heading(active ? "Muddatni uzaytirish" : "Premiumni yoqish"), active ? R.drawable.pgi_clock : R.drawable.pgi_star);
             boolean stars = PicogramPremium.starsEnabled();
             if (stars) {
-                option("⭐ Stars bilan", "To'laysiz va darhol yoqiladi", method == 1, v -> choose(1));
+                option(R.drawable.pgi_star, "Stars bilan", "To'laysiz va darhol yoqiladi", method == 1, v -> choose(1));
                 if (method == 1) showStars();
             }
-            option("🙋 Admindan so'rash", "So'rov yuborasiz, admin javob beradi", method == 2, v -> choose(2));
+            option(R.drawable.pgi_person, "Admindan so'rash", "So'rov yuborasiz, admin javob beradi", method == 2, v -> choose(2));
             if (method == 2) showAskAdmin();
         }
 
         if (state.admin) {
             heading("Boshqaruv");
-            button("🛠  Admin paneli", v -> presentFragment(new PicogramPremiumActivity(ADMIN)));
+            icon(button("Admin paneli", v -> presentFragment(new PicogramPremiumActivity(ADMIN))), R.drawable.pgi_shield);
         } else if (owner) {
             // ega Telegram akkauntidan taniladi, hech narsa kiritish shart emas
             if (!claimed) {
@@ -204,10 +223,11 @@ public class PicogramPremiumActivity extends BaseFragment {
                 }, ok ? 6000 : 0));
             } else {
                 note("Admin paneli hali yoqilmadi. Birozdan keyin qayta urinib ko'ring.");
-                button("🔄  Qayta urinish", v -> {
+                TextView retry = button("Qayta urinish", v -> {
                     claimed = false;
                     load();
                 });
+                icon(retry, R.drawable.pgi_refresh);
             }
         }
     }
@@ -220,15 +240,16 @@ public class PicogramPremiumActivity extends BaseFragment {
         card.setBackground(gradientBack(22));
         card.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(22), AndroidUtilities.dp(20), AndroidUtilities.dp(22));
 
-        line(card, "👑", 48, false, 0);
+        card.addView(PicogramIcons.view(card.getContext(), R.drawable.pgi_crown, 0xffffffff), LayoutHelper.createLinear(64, 64));
         line(card, "Picogram Premium", 24, true, 4);
         line(card, active ? "Hammasi ochiq. Zavqlaning!" : "Profilingiz boshqalardan ajralib tursin", 15, false, 6);
 
         long left = (state.until - System.currentTimeMillis()) / 86400000L + 1;
-        TextView pill = line(card, owner ? "✅ Doimiy faol" : active ? "✅ Faol · " + left + " kun qoldi" : "🔒 Hali yoqilmagan", 14, true, 14);
+        TextView pill = line(card, owner ? "Doimiy faol" : active ? "Faol · " + left + " kun qoldi" : "Hali yoqilmagan", 14, true, 14);
         GradientDrawable back = new GradientDrawable();
         back.setColor(0x33ffffff);
         back.setCornerRadius(AndroidUtilities.dp(20));
+        icon(pill, active ? R.drawable.pgi_check : R.drawable.pgi_lock);
         pill.setBackground(back);
         pill.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(7), AndroidUtilities.dp(16), AndroidUtilities.dp(7));
         add(card);
@@ -246,21 +267,13 @@ public class PicogramPremiumActivity extends BaseFragment {
     }
 
     /** Bitta imkoniyat: rangli belgi, nom va qisqa izoh. */
-    private void feature(LinearLayout group, String emoji, int color, String title, String about) {
+    private void feature(LinearLayout group, int res, int color, String title, String about) {
         Context context = group.getContext();
         LinearLayout row = new LinearLayout(context);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(14), AndroidUtilities.dp(10));
 
-        TextView icon = new TextView(context);
-        icon.setText(emoji);
-        icon.setTextSize(20);
-        icon.setGravity(Gravity.CENTER);
-        GradientDrawable back = new GradientDrawable();
-        back.setColor((color & 0x00ffffff) | 0x2a000000);
-        back.setCornerRadius(AndroidUtilities.dp(12));
-        icon.setBackground(back);
-        row.addView(icon, LayoutHelper.createLinear(42, 42, 0, 0, 14, 0));
+        row.addView(badge(context, res, color), LayoutHelper.createLinear(42, 42, 0, 0, 14, 0));
 
         LinearLayout texts = new LinearLayout(context);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -287,7 +300,7 @@ public class PicogramPremiumActivity extends BaseFragment {
     }
 
     private GradientDrawable gradientBack(int radius) {
-        GradientDrawable back = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xff0a7cff, 0xff8e2de2});
+        GradientDrawable back = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xff2f61eb, 0xff8e2de2});
         back.setCornerRadius(AndroidUtilities.dp(radius));
         return back;
     }
@@ -298,11 +311,11 @@ public class PicogramPremiumActivity extends BaseFragment {
     }
 
     /** Ikki qatorli tanlov kartasi; tanlangani ko'k hoshiyali. */
-    private void option(String title, String about, boolean selected, View.OnClickListener click) {
+    private void option(int res, String title, String about, boolean selected, View.OnClickListener click) {
         TextView view = button(title + "\n" + about, click);
-        SpannableString value = new SpannableString(title + "\n" + about);
-        value.setSpan(new RelativeSizeSpan(0.82f), title.length(), value.length(), 0);
-        value.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText)), title.length(), value.length(), 0);
+        android.text.SpannableStringBuilder value = PicogramIcons.text(view.getContext(), res, title + "\n" + about);
+        value.setSpan(new RelativeSizeSpan(0.82f), title.length() + 3, value.length(), 0);
+        value.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText)), title.length() + 3, value.length(), 0);
         view.setText(value);
         view.setBackground(chip(selected));
     }
@@ -314,8 +327,9 @@ public class PicogramPremiumActivity extends BaseFragment {
         }
         for (int i = 0; i < PicogramPremium.PLANS.length; i++) {
             final int plan = i;
-            TextView view = button(PicogramPremium.TITLES[i] + "  ·  " + PicogramPremium.STARS[i] + " ⭐"
-                    + (i == best ? "  🔥 Eng tejamkor" : ""), v -> buyStars(plan));
+            TextView view = button(PicogramPremium.TITLES[i] + "  ·  " + PicogramPremium.STARS[i] + " Stars"
+                    + (i == best ? "  ·  Eng tejamkor" : ""), v -> buyStars(plan));
+            icon(view, R.drawable.pgi_star);
             if (i == best) gradient(view);
         }
     }
@@ -432,7 +446,7 @@ public class PicogramPremiumActivity extends BaseFragment {
         GradientDrawable back = new GradientDrawable();
         back.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
         back.setCornerRadius(AndroidUtilities.dp(14));
-        if (on) back.setStroke(AndroidUtilities.dp(2), 0xff0a7cff);
+        if (on) back.setStroke(AndroidUtilities.dp(2), 0xff2f61eb);
         return back;
     }
 
@@ -487,8 +501,9 @@ public class PicogramPremiumActivity extends BaseFragment {
             }
         };
         page.addView(preview, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 200, 0, 0, 0, 0));
-        if (!premium) text("Sinab ko'ring: saqlash uchun Premium kerak (oddiy ranglar bepul).", 14, false);
+        if (!premium) text("Sinab ko'ring: saqlash uchun Premium yoki Store'dan xarid kerak (oddiy ranglar bepul).", 14, false);
 
+        org.telegram.messenger.PicogramCloud.owns(getUserConfig().getClientUserId(), "badge", 0, null); // oldindan yuklash
         heading("Fon rangi");
         TextView name = text(PicogramColors.NAMES[shown[0]], 14, false);
         TextView[] dots = new TextView[PicogramColors.NAMES.length];
@@ -504,14 +519,15 @@ public class PicogramPremiumActivity extends BaseFragment {
             dot.setGravity(Gravity.CENTER);
             dot.setTextColor(0xffffffff);
             dot.setBackground(dot(i, i == shown[0]));
-            dot.setText(i >= PicogramColors.FIRST_PREMIUM ? "⭐" : i == 0 ? "✕" : "");
+            dot.setText(i >= PicogramColors.FIRST_PREMIUM || i == 0
+                    ? PicogramIcons.text(context, i == 0 ? R.drawable.pgi_close : R.drawable.pgi_star, "") : "");
             dot.setContentDescription(PicogramColors.NAMES[i]);
             dot.setOnClickListener(v -> {
                 for (int k = 0; k < dots.length; k++) dots[k].setBackground(dot(k, k == index));
                 shown[0] = index;
                 name.setText(PicogramColors.NAMES[index]);
                 preview.invalidate();
-                if (index < PicogramColors.FIRST_PREMIUM || premium) PicogramColors.save(index);
+                if (index < PicogramColors.FIRST_PREMIUM || premium || org.telegram.messenger.PicogramCloud.owns(getUserConfig().getClientUserId(), "color", index, null)) PicogramColors.save(index);
             });
             dots[i] = dot;
             row.addView(dot, LayoutHelper.createLinear(44, 44, 1f / 6, Gravity.CENTER, 3, 0, 3, 0));
@@ -522,18 +538,18 @@ public class PicogramPremiumActivity extends BaseFragment {
         chips("Ism yonidagi belgi", PicogramBadges.STYLES, shown[1], icons, index -> {
             shown[1] = index;
             preview.invalidate();
-            if (premium) PicogramColors.saveBadgeStyle(index);
+            if (premium || org.telegram.messenger.PicogramCloud.owns(getUserConfig().getClientUserId(), "badge", index, null)) PicogramColors.saveBadgeStyle(index);
         });
         chips("Effekt", PicogramColors.EFFECTS, shown[2], null, index -> {
             shown[2] = index;
             preview.invalidate();
-            if (premium) PicogramColors.saveEffect(index);
+            if (premium || org.telegram.messenger.PicogramCloud.owns(getUserConfig().getClientUserId(), "effect", index, null)) PicogramColors.saveEffect(index);
         });
         chips("Avatar halqasi", PicogramColors.RINGS, shown[3], null, index -> {
             shown[3] = index;
             ring[0] = PicogramColors.premiumRing(index);
             preview.invalidate();
-            if (premium) PicogramColors.saveRing(index);
+            if (premium || org.telegram.messenger.PicogramCloud.owns(getUserConfig().getClientUserId(), "ring", index, null)) PicogramColors.saveRing(index);
         });
 
         TextView live = button("", null);

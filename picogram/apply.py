@@ -47,18 +47,23 @@ edit(R/"TMessagesProj/build.gradle", r"(defaultConfig \{\s*\n\s*minSdk 23)", r"\
 
 # 4. Ranglar (ikonka ko'ki)
 tc = J/"ui/ActionBar/ThemeColors.java"
-edit(tc, r"TELEGRAM_COLOR = 0x\w+;", "TELEGRAM_COLOR = 0xFF0A7CFF;", True)
+edit(tc, r"TELEGRAM_COLOR = 0x\w+;", "TELEGRAM_COLOR = 0xff2f61eb;", True)
 edit(tc, r"TELEGRAM_COLOR_TEXT = 0x\w+;", "TELEGRAM_COLOR_TEXT = 0xFF0066D9;", True)
-edit(tc, "0xff65a9e0", "0xff0a7cff", need=False)
-edit(tc, "0xff1f6fd6", "0xff0a7cff", need=False)
+edit(tc, "0xff65a9e0", "0xff2f61eb", need=False)
+edit(tc, "0xff1f6fd6", "0xff2f61eb", need=False)
 
 # 5. Matnlardagi "Telegram" -> "Picogram" (havolalar o'zgarmaydi)
 TEXT = re.compile(r"(?<![/.@])(?<![A-Za-z0-9]_)(?:Telegram|TELEGRAM)(?!_[A-Za-z0-9]|\.org|-Android)")
 def name(m): return "PICOGRAM" if m.group(0).isupper() else "Picogram"
 WORD = re.compile(r"(?<![/.\-_])Telegram(?![\-_]|\.org)")
+# Telegram'ning o'z pullik xizmatlari o'z nomida qoladi
+TELEGRAM_OWN = re.compile(r"Premium|Star(?!t)|Gift|Boost|Business")
+def rename(m):
+    if m.group(1) and TELEGRAM_OWN.search(m.group(1)): return m.group(0)
+    return re.sub(r">[^<]+", lambda x: TEXT.sub(name, x.group(0)), m.group(0))
 for f in RES.glob("values*/*.xml"):
     s = f.read_text(encoding="utf-8")
-    s = re.sub(r">[^<]+<", lambda m: TEXT.sub(name, m.group(0)), s)
+    s = re.sub(r'<string name="([^"]+)"[^>]*(?<!/)>.*?</string>|>[^<]+(?=<)', rename, s, flags=re.S)
     if f.name == "strings.xml" and f.parent.name == "values":
         s = re.sub(r'(<string name="TelegramVersion">)[^<]*', r"\1Picogram %1$s", s)
     f.write_text(s, encoding="utf-8")
@@ -74,18 +79,19 @@ for f in (M/"java").rglob("*.java"):
 
 # 6. Serverdan keladigan tarjimalar ham almashsin
 lc = J/"messenger/LocaleController.java"
-edit(lc, "private String getStringV2(", '''private static String brand(String v) {
+edit(lc, "private String getStringV2(", '''private static String brand(String key, String v) {
+        if (key != null && key.matches(".*(Premium|Star(?!t)|Gift|Boost|Business).*")) return v;
         return v == null ? null : v.replaceAll("(?<![/.@])(?<![A-Za-z0-9]_)Telegram(?!_[A-Za-z0-9]|\\\\\\\\.org|-Android)", "Picogram").replaceAll("(?<![/.@])(?<![A-Za-z0-9]_)TELEGRAM(?!_[A-Za-z0-9])", "PICOGRAM");
     }
 
     private String getStringV2(String key, @StringRes int stringRes, String fallback) {
-        return brand(getStringRaw(key, stringRes, fallback));
+        return brand(key, getStringRaw(key, stringRes, fallback));
     }
 
     private String getStringRaw(''')
 edit(lc, "String value = getInstance().localizationExternal.getByResName(key);",
-     "String value = brand(getInstance().localizationExternal.getByResName(key));")
-edit(lc, r"(BuildVars\.USE_CLOUD_STRINGS \? )(getInstance\(\)\.localizationExternal\.getByResName\([^()]*\))", r"\1brand(\2)", True)
+     "String value = brand(key, getInstance().localizationExternal.getByResName(key));")
+edit(lc, r"(BuildVars\.USE_CLOUD_STRINGS \? )(getInstance\(\)\.localizationExternal\.getByResName\(([^()]*)\))", r"\1brand(\3, \2)", True)
 
 # 7. Ikonka
 for d in RES.glob("mipmap*"):
@@ -167,6 +173,38 @@ edit(nc, r"(public void processNewMessages\([^\n]*\{\n)", r"\1        messageObj
 edit(nc, "ArrayList<MessageObject> messageObjects, boolean isLast, boolean isFcm, CountDownLatch countDownLatch) {\n        messageObjects = HiddenChats.filterMessages(currentAccount, messageObjects);",
      "ArrayList<MessageObject> allMessages, boolean isLast, boolean isFcm, CountDownLatch countDownLatch) {\n        final ArrayList<MessageObject> messageObjects = HiddenChats.filterMessages(currentAccount, allMessages);")
 edit(nc, r"(public void processLoadedUnreadMessages\([^\n]*\{\n)", r"\1        HiddenChats.filterUnread(currentAccount, dialogs, messages, push);" + "\n", True)
+# yashirin chatning o'qilmaganlar soni bildirishnomaga aylanmaydi (0 eskisini ham o'chiradi)
+edit(nc, r"(public void processDialogsUpdateRead\([^\n]*\{\n)", r"\1        for (long hiddenId : HiddenChats.list(currentAccount)) if (dialogsToUpdate.indexOfKey(hiddenId) >= 0) dialogsToUpdate.put(hiddenId, 0);" + "\n", True)
+# yashirin chatdan kelgan qo'ng'iroq: yangilanish qayta ishlanishidan oldin olib tashlanadi (sozlamaga qarab)
+def soft_insert(f, pattern, build, label, keyword):
+    """Mos joy topilmasa build to'xtamaydi: ogohlantirish va manbadagi qatorlar chiqariladi."""
+    src = f.read_text(encoding="utf-8")
+    m = re.search(pattern, src)
+    code = build(src, m) if m else None
+    if code:
+        f.write_text(src[:m.end()] + code + src[m.end():], encoding="utf-8")
+        print(label + ": ulandi")
+        return
+    print(f"::warning::{label}: ulanmadi, bu funksiya APK'da ishlamaydi")
+    for num, line in enumerate(src.splitlines(), 1):
+        if keyword in line:
+            print(f"{f.name}:{num}: {line.strip()}")
+
+def call_filter(src, m):
+    found = re.search(r"[\w.]*\bTL_updatePhoneCall\b", src)
+    if not found:
+        return None
+    t, v = found.group(0), m.group(1)
+    return (f"        {v}.removeIf(u -> (Object) u instanceof {t}\n"
+            f"                && (({t}) (Object) u).phone_call != null\n"
+            f"                && HiddenChats.muteCall(currentAccount, (({t}) (Object) u).phone_call.admin_id));\n")
+
+soft_insert(mc, r"boolean processUpdateArray\(\s*(?:final\s+)?ArrayList<[\w.]+>\s+(\w+)[^{]*\{\n",
+            call_filter, "Yashirin chat qo'ng'irog'i", "PhoneCall")
+# saqlangan istoriya bildirishnomalari ham sozlamaga bo'ysunadi
+soft_insert(nc, r"void showOrUpdateNotification\([^)]*\)\s*\{\n",
+            lambda src, m: "        storyPushMessages.removeIf(s -> HiddenChats.muteStory(currentAccount, s.dialogId));\n" if "storyPushMessages" in src else None,
+            "Yashirin chat istoriyasi", "storyPush")
 sa = J/"ui/Adapters/DialogsSearchAdapter.java"
 edit(sa, r"(private void updateSearchResults\([^\n]*\{\n\s*AndroidUtilities\.runOnUIThread\(\(\) -> \{\n)", r"\1            org.telegram.messenger.HiddenChats.filterSearch(currentAccount, result, names);" + "\n", True)
 sc = J/"ui/Stories/DialogStoriesCell.java"
@@ -187,7 +225,7 @@ edit(J/"ui/IntroActivity.java", "c.drawCircle(size / 2f, size / 2f, size / 2f, p
 
 # 14. Butun ilova ranglari ikonkaga moslanadi (yorqin ko'k)
 import colorsys
-HUE = 211/360
+HUE = 224/360   # to'qroq qirol ko'ki
 
 def recolor(c, out):
     a = c >> 24 & 255
@@ -197,7 +235,7 @@ def recolor(c, out):
     if not (blue or green):
         return c
     if blue:
-        s, v = min(1, s*1.15), min(1, v*1.08)
+        s, v = s*0.8, v*0.92
     r, g, b = (round(x*255) for x in colorsys.hsv_to_rgb(HUE, s, v))
     return a << 24 | r << 16 | g << 8 | b
 
@@ -307,19 +345,7 @@ edit(sa, r"(private void onClick\(UItem item, View view, int position, float x, 
 """, True)
 print("Sozlamalar bandi qo'shildi")
 
-# 19. Chat ro'yxati kartalar ko'rinishida, chiquvchi xabarlar gradientli
-dlg = J/"ui/Cells/DialogCell.java"
-edit(dlg, r"([ \t]*)float cornersRadius = dp\(8\) \* cornerProgress;\n", r"""\g<0>\1{
-\1    android.graphics.Paint card = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-\1    card.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourcesProvider));
-\1    card.setAlpha((int) (18 * (1f - rightFragmentOpenedProgress)));
-\1    rect.set(dp(6), dp(3), getMeasuredWidth() - dp(6), AndroidUtilities.lerp(getMeasuredHeight(), getCollapsedHeight(), rightFragmentOpenedProgress) - dp(3));
-\1    rect.offset(0, -translateY + collapseOffset);
-\1    canvas.drawRoundRect(rect, dp(18), dp(18), card);
-\1}
-""", True)
-edit(dlg, r"if \(useSeparator\) \{(?=\s*int left;)", "if (useSeparator && rightFragmentOpenedProgress > 0) {", True)
-
+# 19. Chiquvchi xabarlar gradientli
 blue = M/"assets/bluebubbles.attheme"
 s = blue.read_bytes().decode("utf-8", "surrogateescape")
 if not re.search(r"(?m)^chat_outBubbleGradient=", s):
@@ -397,10 +423,13 @@ def picogram_block(source):
             rows[i:i] = [indent + x for x in (
                 'items.add(org.telegram.ui.Components.UItem.asHeader("Picogram"));',
                 'items.add(SettingCell.Factory.of(992, 0xFFEFA612, 0xFFE77512, R.drawable.pgp_crown, "Picogram Premium"));',
+                'items.add(SettingCell.Factory.of(993, 0xFF8E2DE2, 0xFF5B1FB8, R.drawable.msg_fave, "Picogram Store"));',
                 'items.add(org.telegram.ui.Components.UItem.asShadow("Bezaklar va qulayliklar"));')]
             return "\n".join(rows)
     raise AssertionError("Sozlamalar ro'yxatining boshi topilmadi")
 sa.write_text(picogram_block(sa.read_text(encoding="utf-8")), encoding="utf-8")
+edit(sa, r"([ \t]*)items\.add\(SettingCell\.Factory\.of\(990, [^\n]*\n", r"""\g<0>\1items.add(SettingCell.Factory.of(991, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_ask, "Picogram hamjamiyati"));
+""", True)
 edit(sa, r"([ \t]*)if \(item\.id == 990\) \{\n", r"""\1if (item.id == 991) {
 \1    getMessagesController().openByUserName("picogram_org", this, 1);
 \1    return;
@@ -416,11 +445,15 @@ if not re.fullmatch(r"[0-9]{5,20}", owner):
 code = Path("picogram/PicogramPremium.java").read_text(encoding="utf-8")
 (J/"messenger/PicogramPremium.java").write_text(code.replace("@ADMIN_ID@", owner).replace("@BOT@", os.environ.get("PICOGRAM_BOT", "").strip().lstrip("@")).replace("@API_URL@", (os.environ.get("PICOGRAM_API_URL", "").strip() or "https://vercel-stars.vercel.app").rstrip("/")), encoding="utf-8")
 shutil.copy2("picogram/PicogramPremiumActivity.java", J/"ui/PicogramPremiumActivity.java")
-shutil.copy2("picogram/PicogramBadges.java", J/"ui/PicogramBadges.java")
-for name, a, b in (("hero", "#0A7CFF", "#8E2DE2"), ("colors", "#8E0038", "#DC1FFF"), ("live", "#00C9A7", "#2575FC"), ("ring", "#F7971E", "#FFD200")):
-    (RES/f"drawable/pgp_{name}.xml").write_text(f'<shape {NS}><size android:width="320dp" android:height="{96 if name == "hero" else 40}dp"/><corners android:radius="14dp"/><gradient android:startColor="{a}" android:endColor="{b}"/></shape>\n')
-edit(sa, r"([ \t]*)items\.add\(SettingCell\.Factory\.of\(990, [^\n]*\n", r"""\1items.add(SettingCell.Factory.of(992, 0xFFEFA612, 0xFFE77512, R.drawable.settings_premium, "Picogram Premium"));
+shutil.copy2("picogram/PicogramStoreActivity.java", J/"ui/PicogramStoreActivity.java")
+edit(sa, r"([ \t]*)if \(item\.id == 990\) \{\n", r"""\1if (item.id == 993) {
+\1    presentFragment(new PicogramStoreActivity());
+\1    return;
+\1}
 \g<0>""", True)
+shutil.copy2("picogram/PicogramBadges.java", J/"ui/PicogramBadges.java")
+for name, a, b in (("hero", "#2F61EB", "#8E2DE2"), ("colors", "#8E0038", "#DC1FFF"), ("live", "#00C9A7", "#2575FC"), ("ring", "#F7971E", "#FFD200")):
+    (RES/f"drawable/pgp_{name}.xml").write_text(f'<shape {NS}><size android:width="320dp" android:height="{96 if name == "hero" else 40}dp"/><corners android:radius="14dp"/><gradient android:startColor="{a}" android:endColor="{b}"/></shape>\n')
 edit(sa, r"([ \t]*)if \(item\.id == 990\) \{\n", r"""\1if (item.id == 992) {
 \1    presentFragment(new PicogramPremiumActivity());
 \1    return;
@@ -434,7 +467,7 @@ for key in ("TelegramPremium", "TelegramStars", "TelegramBusiness", "TelegramFAQ
     edit(sa, f"getString(R.string.{key}), null", f'getString(R.string.{key}).replace("Picogram", "Telegram"), null', need=False)
 
 # 25. Zaxira yo'llari ham (ko'plik shakllari, server matnlari)
-edit(lc, "return localizationInternal.getByResName(key);\n    }\n\n    @Nullable", "return brand(localizationInternal.getByResName(key));\n    }\n\n    @Nullable")
+edit(lc, "return localizationInternal.getByResName(key);\n    }\n\n    @Nullable", "return brand(key, localizationInternal.getByResName(key));\n    }\n\n    @Nullable")
 
 # 26. Yashirin chatlar: stories yo'q yoki yig'ilgan holatda sarlavhani ActionBar chizadi
 da = J/"ui/DialogsActivity.java"
@@ -526,3 +559,80 @@ edit(J/"ui/ActionBar/SimpleTextView.java", r"(public boolean onTouchEvent\(Motio
         }
 """, True)
 print("Belgilar qo'shildi")
+
+# 27. Chat ichi: ixchamroq burchakli pufakchalar va kattaroq matn (standart qiymatlar)
+def chat_defaults(pref, value):
+    pattern = re.compile(r'(getInt\("' + pref + r'",\s*)((?:AndroidUtilities\.isTablet\(\)\s*\?\s*\d+\s*:\s*)?\d+)(\))')
+    total = 0
+    for f in (M/"java").rglob("*.java"):
+        s = f.read_text(encoding="utf-8", errors="surrogateescape")
+        s2, n = pattern.subn(lambda m: m.group(1) + value + m.group(3), s)
+        if n:
+            f.write_text(s2, encoding="utf-8", errors="surrogateescape")
+            total += n
+    print(f"Chat sozlamasi {pref}: {total} joy" if total else f"::warning::{pref} topilmadi, o'zgarmadi")
+
+chat_defaults("bubbleRadius", "12")
+chat_defaults("fons_size", "AndroidUtilities.isTablet() ? 19 : 17")
+
+# 28. Picogram ikonkalari (emoji o'rniga)
+PGI = {'crown': 'M3,7l4.5,4L12,4l4.5,7L21,7l-2,11H5zM5,19.5h14V21H5z', 'sparkle': 'M12,2l2,7 7,3 -7,3 -2,7 -2,-7 -7,-3 7,-3z', 'snow': 'M11,2h2v6l3,-3 1.4,1.4L13,11h4.6L16,8l1.4,-1 2.6,4h2v2h-2l-2.6,4 -1.4,-1 1.6,-3H13l4.4,4.6L16,19l-3,-3v6h-2v-6l-3,3 -1.4,-1.4L11,13H6.4L8,16l-1.4,1 -2.6,-4H2v-2h2l2.6,-4L8,8l-1.6,3H11L6.6,6.4 8,5l3,3z', 'ring': 'M12,2a10,10 0,1 0,0 20a10,10 0,1 0,0 -20zM12,5a7,7 0,1 1,0 14a7,7 0,1 1,0 -14zM12,8a4,4 0,1 0,0 8a4,4 0,1 0,0 -8z', 'chat': 'M4,3h16a2,2 0,0 1,2 2v11a2,2 0,0 1,-2 2H7l-5,4V5a2,2 0,0 1,2 -2z', 'hash': 'M8,3h2l-0.6,5h5L15,3h2l-0.6,5H21v2h-4.8l-0.5,4H20v2h-4.6L15,21h-2l0.4,-5h-5L8,21H6l0.6,-5H3v-2h3.8l0.5,-4H4V8h3.5zM9.2,10l-0.5,4h5l0.5,-4z', 'clock': 'M12,2a10,10 0,1 0,0 20a10,10 0,1 0,0 -20zM12,4a8,8 0,1 1,0 16a8,8 0,1 1,0 -16zM11,6h2v5.4l4,2.4 -1,1.7 -5,-3z', 'phone': 'M6.62,10.79c1.44,2.83 3.76,5.14 6.59,6.59l2.2,-2.2c0.27,-0.27 0.67,-0.36 1.02,-0.24 1.12,0.37 2.33,0.57 3.57,0.57 0.55,0 1,0.45 1,1V20c0,0.55 -0.45,1 -1,1 -9.39,0 -17,-7.61 -17,-17 0,-0.55 0.45,-1 1,-1h3.5c0.55,0 1,0.45 1,1 0,1.25 0.2,2.45 0.57,3.57 0.11,0.35 0.03,0.74 -0.25,1.02z', 'star': 'M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21z', 'person': 'M12,12a4,4 0,1 0,0 -8a4,4 0,1 0,0 8zM12,14c-2.67,0 -8,1.34 -8,4v2h16v-2c0,-2.66 -5.33,-4 -8,-4z', 'lock': 'M18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10c0,-1.1 -0.9,-2 -2,-2zM15.1,8H8.9V6c0,-1.71 1.39,-3.1 3.1,-3.1s3.1,1.39 3.1,3.1z', 'check': 'M9,16.2L4.8,12l-1.4,1.4L9,19 21,7l-1.4,-1.4z', 'refresh': 'M17.65,6.35C16.2,4.9 14.21,4 12,4c-4.42,0 -7.99,3.58 -7.99,8s3.57,8 7.99,8c3.73,0 6.84,-2.55 7.73,-6h-2.08c-0.82,2.33 -3.04,4 -5.65,4 -3.31,0 -6,-2.69 -6,-6s2.69,-6 6,-6c1.66,0 3.14,0.69 4.22,1.78L13,11h7V4z', 'shield': 'M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12V5z', 'key': 'M12.65,10C11.83,7.67 9.61,6 7,6c-3.31,0 -6,2.69 -6,6s2.69,6 6,6c2.61,0 4.83,-1.67 5.65,-4H17v4h4v-4h2v-4zM7,14c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2z', 'plus': 'M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6z', 'backspace': 'M22,3H7c-0.69,0 -1.23,0.35 -1.59,0.88L0,12l5.41,8.11c0.36,0.53 0.9,0.89 1.59,0.89h15c1.1,0 2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2zM19,15.59L17.59,17 14,13.41 10.41,17 9,15.59 12.59,12 9,8.41 10.41,7 14,10.59 17.59,7 19,8.41 15.41,12z', 'close': 'M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z'}
+(RES/"drawable").mkdir(exist_ok=True)
+for n, d in PGI.items():
+    (RES/f"drawable/pgi_{n}.xml").write_text(f'<vector {NS} android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FFFFFFFF" android:pathData="{d}"/></vector>\n')
+shutil.copy2("picogram/PicogramIcons.java", J/"ui/PicogramIcons.java")
+
+# 30. Belgilar chat ro'yxatida
+dlg = J/"ui/Cells/DialogCell.java"
+edit(dlg, r"(?m)^    protected void onDraw\(Canvas canvas\) \{\n", """    protected void onDraw(Canvas canvas) {
+        picogramOnDraw(canvas);
+        if (user != null && chat == null && nameLayout != null && !user.self && !user.verified && !user.scam && !user.fake && !dialogMuted) {
+            org.telegram.ui.PicogramBadges.drawInList(canvas, this, user.id, nameLeft + nameLayout.getLineRight(0), nameLeft + nameWidth,
+                    AndroidUtilities.dp(useForceThreeLines || SharedConfig.useThreeLinesLayout ? 11 : 14));
+        }
+    }
+
+    private void picogramOnDraw(Canvas canvas) {
+""", True)
+
+# 31. Sozlamalar sahifasida ism yonidagi belgi
+sa = J/"ui/SettingsActivity.java"
+edit(sa, r"([ \t]*)avatarDrawable\.setInfo\(user\);\n", r"""\g<0>\1if (user != null && topView != null) {
+\1    final TLRPC.User picogramUser = user;
+\1    for (int delay : new int[]{100, 2000, 6000}) {
+\1        topView.postDelayed(() -> org.telegram.ui.PicogramBadges.attachByName((android.view.View) topView.getParent(), picogramUser.id,
+\1                org.telegram.messenger.ContactsController.formatName(picogramUser.first_name, picogramUser.last_name).trim()), delay);
+\1    }
+\1}
+""", True)
+print("Belgilar ro'yxat va sozlamalarga qo'shildi")
+
+# 32. Lite variant: telefon doim "kuchsiz" deb hisoblanadi, bezak effektlari o'chadi
+if os.environ.get("PICOGRAM_LITE") == "1":
+    edit(J/"messenger/SharedConfig.java", r"(public static int getDevicePerformanceClass\(\) \{\n)", r"\1        if (true) return PERFORMANCE_CLASS_LOW;\n", True)
+    edit(J/"messenger/PicogramColors.java", "int effect = vip ? (own ? effect() : style[2]) : 0;", "int effect = 0;")
+    print("Lite variant tayyor")
+
+# 33. Lite: maksimal tezlik
+if os.environ.get("PICOGRAM_LITE") == "1":
+    # barcha "yengil rejim" effektlari o'chiq (saqlangan sozlamalardan qat'i nazar)
+    edit(J/"messenger/LiteMode.java", r"(public static int getValue\(boolean \w+\) \{\n)", r"\1        if (true) return 0;\n", True)
+    # oynalar orasidagi animatsiyalar o'chiq
+    n_anim = 0
+    for f in (M/"java").rglob("*.java"):
+        s = f.read_text(encoding="utf-8", errors="surrogateescape")
+        s2, n = re.subn(r'getBoolean\("view_animations",\s*true\)', 'getBoolean("view_animations", false) && false', s)
+        if n:
+            f.write_text(s2, encoding="utf-8", errors="surrogateescape"); n_anim += n
+    print(f"Animatsiya: {n_anim} joy o'chirildi" if n_anim else "::warning::view_animations topilmadi")
+
+# 34. Kontaktlarni sinxronlash standart holatda o'chiq (ikkala variant)
+uc = J/"messenger/UserConfig.java"
+edit(uc, r"\bsyncContacts = true;", "syncContacts = false;", True)
+edit(uc, r'getBoolean\("syncContacts",\s*true\)', 'getBoolean("syncContacts", false)', True)
+# kirish oynasidagi belgi ham o'chiq turadi
+login = J/"ui/LoginActivity.java"
+s = login.read_text(encoding="utf-8", errors="surrogateescape")
+s2, n = re.subn(r"\bsyncContacts = true;", "syncContacts = false;", s)
+login.write_text(s2, encoding="utf-8", errors="surrogateescape")
+print(f"Kontakt sinxronlash o'chiq (kirish oynasi: {n} joy)" if n else "::warning::LoginActivity'da syncContacts topilmadi")

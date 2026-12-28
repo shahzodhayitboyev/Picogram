@@ -40,6 +40,14 @@ Kodni yangilagandan keyin Vercel'ni qayta deploy qiling va `/api/setup?key=WEBHO
 Narxlar: admin botdan o'zgartiriladi.
 Eslatma: Vercel Hobby (bepul) tarifi faqat notijorat foydalanish uchun; sotuv uchun Pro kerak.
 
+## Store: bezaklar, stikerlar, veb panel
+Admin botda `/admin` → Store → Mahsulot qoʻshish. `🌐 Veb panel` 1 soatlik admin havola beradi.
+Kodni yangilagach: Vercel qayta deploy, `/api/setup` ni oching, `firestore.rules` ni Publish qiling, APK ni qayta yigʻing.
+
+## Kanal (fayllar ombori)
+Yopiq kanal oching, botni admin qiling, Vercel'ga `CHANNEL_ID` (-100...) qo'shing. CHANNEL_ID bo'sh bo'lsa, kanalga fayl qo'yilganda bot ID'ni adminga yozadi.
+Kanalga qo'yilgan fayl izohi: `Nom | narx` yoki `Nom | narx | tavsif`. Izohsiz bo'lsa bot narx so'raydi (bir vaqtda bittadan qo'ying).
+
 ## Admin (avtomatik)
 Bir marta sozlanadi: GitHub Secret va Vercel'da `ADMIN_TELEGRAM_ID`, GitHub Variable `PICOGRAM_API_URL`. Bot nomi serverdan o'zi olinadi.
 Shu akkaunt Premium sahifasini ochsa, admin paneli o'zi yoqiladi.

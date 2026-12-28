@@ -35,10 +35,19 @@ import java.util.WeakHashMap;
 /** Ism yonidagi Picogram belgilari va ular bosilganda chiqadigan ma'lumot oynasi. */
 public class PicogramBadges {
 
-    public static final String[] STYLES = {"Yulduz", "Toj", "Olmos", "Chaqmoq", "Yurak", "Alanga", "Yarim oy", "Uchqun"};
+    public static final String[] STYLES = {"Tasdiq", "Toj", "Olmos", "Chaqmoq", "Yurak", "Alanga", "Yarim oy", "Uchqun", "Yulduz"};
     public static final int FOUNDER = -2, VERIFIED = -1; // 0 va undan katta: premium belgi turi
 
     private static final WeakHashMap<View, Long> owners = new WeakHashMap<>();
+
+    static {
+        PicogramCloud.changed = () -> {
+            for (java.util.Map.Entry<View, Long> e : new ArrayList<>(owners.entrySet())) {
+                View view = e.getKey();
+                if (view instanceof SimpleTextView) apply((SimpleTextView) view, e.getValue());
+            }
+        };
+    }
 
     public static ArrayList<Integer> of(long userId, View view) {
         ArrayList<Integer> list = new ArrayList<>(3);
@@ -46,10 +55,13 @@ public class PicogramBadges {
         boolean own = userId == UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
         if (PicogramPremium.isOwner(userId)) list.add(FOUNDER);
         if (PicogramCloud.verified(userId, view)) list.add(VERIFIED);
-        boolean premium = own ? PicogramPremium.isActive(userId) : PicogramCloud.premiumUntil(userId, view) > System.currentTimeMillis();
-        if (premium) {
+        boolean premium = own || PicogramPremium.isOwner(userId) ? PicogramPremium.isActive(userId) : PicogramCloud.premiumUntil(userId, view) > System.currentTimeMillis();
+        int picked = own ? PicogramColors.badgeStyle() : PicogramCloud.styleOf(userId, view)[1];
+        if (premium || PicogramCloud.owns(userId, "badge", picked, view)) {
             int style = own ? PicogramColors.badgeStyle() : PicogramCloud.styleOf(userId, view)[1];
-            list.add(style >= 0 && style < STYLES.length ? style : 0);
+            if (style < 0 || style >= STYLES.length) style = 0;
+            // admin tasdig'i bo'lsa, bir xil galochka ikki marta chiqmasin
+            if (style != 0 || !list.contains(VERIFIED)) list.add(style);
         }
         return list;
     }
@@ -64,6 +76,42 @@ public class PicogramBadges {
                 Long current = owners.get(view);
                 if (current != null && current == userId) apply(view, userId);
             }, delay);
+        }
+    }
+
+    /** Chat ro'yxati: ism yonida chizadi. */
+    public static void drawInList(Canvas canvas, View cell, long userId, float nameRight, float maxRight, float top) {
+        ArrayList<Integer> list = of(userId, cell);
+        if (list.isEmpty()) return;
+        int size = AndroidUtilities.dp(18), gap = AndroidUtilities.dp(3);
+        float width = list.size() * (size + gap);
+        int left = Math.round(Math.min(nameRight, maxRight - width)) + gap;
+        for (int kind : list) {
+            Icon icon = new Icon(kind);
+            icon.setBounds(left, Math.round(top), left + size, Math.round(top) + size);
+            icon.draw(canvas);
+            left += size + gap;
+        }
+    }
+
+    /** Sozlamalar sahifasi: ism yozilgan matnni topib, belgini qo'shadi. */
+    public static void attachByName(View root, long userId, String name) {
+        if (root instanceof SimpleTextView) {
+            CharSequence text = ((SimpleTextView) root).getText();
+            if (text != null && name.equals(text.toString().trim())) attach((SimpleTextView) root, userId);
+        } else if (root instanceof TextView) {
+            CharSequence text = ((TextView) root).getText();
+            if (text != null && name.equals(text.toString().trim())) {
+                ArrayList<Integer> list = of(userId, root);
+                if (list.isEmpty()) return;
+                Badges badges = new Badges(userId, list);
+                badges.setBounds(0, 0, badges.getIntrinsicWidth(), badges.getIntrinsicHeight());
+                ((TextView) root).setCompoundDrawablePadding(AndroidUtilities.dp(4));
+                ((TextView) root).setCompoundDrawables(null, null, badges, null);
+            }
+        } else if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) attachByName(group.getChildAt(i), userId, name);
         }
     }
 
@@ -164,7 +212,8 @@ public class PicogramBadges {
             switch (kind) {
                 case FOUNDER: return new int[]{0xff232526, 0xff6a11cb};
                 case VERIFIED: return new int[]{0xff9b4dff, 0xff6a1fe0};
-                case 0: return new int[]{0xfff7971e, 0xffffc400};
+                case 0: return new int[]{0xff9b4dff, 0xff6a1fe0};
+                case 8: return new int[]{0xfff7971e, 0xffffc400};
                 case 1: return new int[]{0xffc98a00, 0xffffb300};
                 case 2: return new int[]{0xff00b4db, 0xff3a7bd5};
                 case 3: return new int[]{0xff8e2de2, 0xff4a00e0};
@@ -201,7 +250,7 @@ public class PicogramBadges {
             int[] c = colors(kind);
             paint.setStyle(Paint.Style.FILL);
             paint.setShader(new LinearGradient(0, 0, 24, 24, c[0], c[1], Shader.TileMode.CLAMP));
-            if (kind == VERIFIED) { // tishli muhr; rangi Telegramning rasmiy belgisidan ataylab farqli
+            if (kind == VERIFIED || kind == 0) { // tishli muhr; rangi Telegramning rasmiy belgisidan ataylab farqli
                 seal();
                 canvas.drawPath(path, paint);
             } else {
@@ -215,9 +264,10 @@ public class PicogramBadges {
                     stroke(canvas, 15, 8, 19, 12, 15, 16);
                     break;
                 case VERIFIED:
+                case 0:
                     stroke(canvas, 7, 12.5f, 10.5f, 16, 17, 8.5f);
                     break;
-                case 0:
+                case 8:
                     path.rewind();
                     for (int k = 0; k < 10; k++) {
                         double angle = Math.PI * k / 5 - Math.PI / 2;
@@ -316,7 +366,7 @@ public class PicogramBadges {
     private static String about(int kind) {
         if (kind == FOUNDER) return "Bu hisob Picogram ilovasi egasiga tegishli.";
         if (kind == VERIFIED) return "Bu hisob Picogram ma'muriyati tomonidan tasdiqlangan. Bu Telegramning rasmiy tasdiqlash belgisi emas.";
-        return "Foydalanuvchi Picogram Premium obunachisi: maxsus ranglar, jonli fon, effektlar, avatar halqasi va belgidan foydalanadi. Bu Telegram Premium emas.";
+        return "Foydalanuvchi Picogram Premium obunachisi: maxsus ranglar, jonli fon, effektlar, avatar halqasi va belgidan foydalanadi. Bu Telegram Premium emas va Telegramning rasmiy tasdiqlash belgisi emas.";
     }
 
     private static TextView text(Context context, String value, int size, int colorKey) {
@@ -347,7 +397,7 @@ public class PicogramBadges {
         boolean offer = userId != me && !PicogramPremium.isActive(me);
         TextView button = text(context, offer ? "Men ham Premium olaman" : "Tushunarli", 15, Theme.key_featuredStickers_buttonText);
         button.setTypeface(AndroidUtilities.bold());
-        GradientDrawable back = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xff0a7cff, 0xff8e2de2});
+        GradientDrawable back = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xff2f61eb, 0xff8e2de2});
         back.setCornerRadius(AndroidUtilities.dp(12));
         button.setBackground(back);
         button.setTextColor(0xffffffff);

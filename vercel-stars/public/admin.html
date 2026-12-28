@@ -1,0 +1,98 @@
+<!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Store admin</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f1fb;--card:#fff;--ink:#17132b;--muted:#69637f;--accent:#7b3ff2}
+@media (prefers-color-scheme:dark){:root{--bg:#100d1c;--card:#1c1830;--ink:#f3f0ff;--muted:#a39cbd}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:30rem;margin:auto;padding:1rem}
+header{background:linear-gradient(135deg,#2f61eb,#8e2de2);color:#fff;border-radius:24px;padding:1.75rem 1.25rem}
+h1{margin:0;font-size:1.9rem;line-height:1.15}header p{margin:.4rem 0 0}
+h2{font-size:1.1rem;margin:1.75rem 0 .75rem}
+.card{display:flex;gap:.75rem;align-items:center;justify-content:space-between;background:var(--card);border-radius:18px;padding:1rem;margin-bottom:.6rem}
+.card div{min-width:0;overflow-wrap:anywhere}.card small{display:block;color:var(--muted)}
+input,button,.go{font:inherit;border:0;border-radius:12px;padding:.7rem 1rem}
+input{width:100%;min-width:0;background:var(--card);color:var(--ink)}
+button,.go{background:var(--accent);color:#fff;font-weight:600;text-decoration:none;white-space:nowrap;cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;gap:.5rem}
+#note{min-height:1.5em;color:var(--muted)}#note a{color:var(--accent)}
+</style><style>
+select,textarea{font:inherit;width:100%;padding:.7rem 1rem;border-radius:12px;border:0;background:var(--card);color:var(--ink)}
+details{background:var(--card);border-radius:18px;margin-bottom:.6rem}summary{padding:1rem;cursor:pointer;overflow-wrap:anywhere;font-weight:600}
+form{display:grid;gap:.6rem;padding:0 1rem 1rem}form input,form select,form textarea{background:var(--bg)}label{display:grid;gap:.2rem;color:var(--muted)}
+[hidden]{display:none}button.del{background:#c62f45}button:disabled{opacity:.6}
+#note{position:sticky;top:0;background:var(--bg);padding:.4rem 0;margin:.4rem 0}</style></head><body><main>
+<header><h1>Store admin</h1><p>Mahsulot va narxlarni shu yerda o‘zgartiring</p></header>
+<p id="note" role="status">Yuklanmoqda…</p>
+<input id="search" placeholder="Mahsulot qidirish" aria-label="Qidirish">
+<h2>Yangi mahsulot</h2><div id="new"></div>
+<h2>Mahsulotlar</h2><div id="list"></div>
+<h2>Premium narxlari</h2><div id="plans"></div>
+</main><script>
+const $ = (i) => document.getElementById(i), token = location.hash.slice(1);
+let kinds;
+function el(tag, props = {}, ...children) { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; }
+const field = (name, control) => el('label', {}, name, control);
+const num = (value, min) => el('input', { type: 'number', inputMode: 'numeric', min, max: 100000, required: true, value });
+
+async function api(body) {
+  $('note').textContent = body ? 'Saqlanmoqda…' : 'Yuklanmoqda…';
+  document.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  try {
+    const r = await fetch('/api/admin', { method: body ? 'POST' : 'GET', headers: { 'x-admin-token': token, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    render(d);
+    $('note').textContent = body ? '✅ Saqlandi' : '';
+  } catch (e) { $('note').textContent = e.message; }
+  document.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+}
+const read = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok({ name: file.name, data: r.result.split(',')[1] }); r.onerror = no; r.readAsDataURL(file); });
+
+function editor(item) {
+  const title = el('input', { value: item.title || '', maxLength: 32, required: true });
+  const desc = el('textarea', { value: item.desc || '', maxLength: 255, required: true, rows: 2 });
+  const stars = num(item.stars ?? '', 0);
+  const kind = el('select', {}, new Option('Fayl, GIF yoki matn', ''), ...Object.entries(kinds).map(([v, k]) => new Option(k.title, v)));
+  kind.value = kinds[item.kind] ? item.kind : '';
+  const n = el('select'), text = el('textarea', { rows: 2 }), file = el('input', { type: 'file' });
+  const pick = field('Bezak', n);
+  const content = el('div', {}, field(item.id ? 'Yangi matn (o‘zgartirmasangiz, bo‘sh qoldiring)' : 'Matn yoki havola', text), field('Yoki fayl / GIF (3 MB gacha)', file));
+  const toggle = () => {
+    const deco = kinds[kind.value];
+    pick.hidden = !deco; content.hidden = !!deco;
+    if (deco) n.replaceChildren(...Object.entries(deco.items).map(([v, t]) => new Option(t, v)));
+    if (deco && kind.value === item.kind) n.value = item.n;
+  };
+  kind.onchange = toggle; toggle();
+  const buttons = el('div', { className: 'row' }, el('button', { textContent: item.id ? 'Saqlash' : 'Qo‘shish' }));
+  if (item.id) {
+    let sure = false;
+    const del = el('button', { type: 'button', className: 'del', textContent: 'O‘chirish' });
+    del.onclick = () => { if (sure) api({ action: 'delete', id: item.id }); else { sure = true; del.textContent = 'Rostdan o‘chirilsinmi?'; } };
+    buttons.append(del);
+  }
+  const form = el('form', {}, field('Nomi', title), field('Tavsif', desc), field('Narx, Stars (0 = bepul)', stars), field('Turi', kind), pick, content, buttons);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    api({ action: 'save', id: item.id, title: title.value, desc: desc.value, stars: Number(stars.value), kind: kind.value, n: n.value,
+      text: text.value.trim(), file: file.files[0] && await read(file.files[0]) });
+  };
+  const price = item.stars ? item.stars + ' ⭐' : 'bepul';
+  return el('details', {}, el('summary', { textContent: item.id ? `${item.title} · ${price}` : '➕ Qo‘shish' }), form);
+}
+
+function render(d) {
+  kinds = d.kinds;
+  $('new').replaceChildren(editor({}));
+  $('list').replaceChildren(...d.items.map(editor));
+  const inputs = Object.entries({ d7: '7 kun', d30: '30 kun', d365: '365 kun' }).map(([p, t]) => [p, t, num(d.prices[p], 1)]);
+  const form = el('form', {}, ...inputs.map(([, t, i]) => field(t, i)), el('button', { textContent: 'Narxlarni saqlash' }));
+  form.onsubmit = (e) => { e.preventDefault(); api({ action: 'plans', prices: Object.fromEntries(inputs.map(([p, , i]) => [p, Number(i.value)])) }); };
+  $('plans').replaceChildren(el('details', {}, el('summary', { textContent: 'Narxlarni o‘zgartirish' }), form));
+  search();
+}
+const search = () => { const q = $('search').value.toLowerCase(); for (const d of $('list').children) d.hidden = !d.firstChild.textContent.toLowerCase().includes(q); };
+$('search').oninput = search;
+api();
+</script></body></html>
