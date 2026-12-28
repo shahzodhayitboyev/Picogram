@@ -3,23 +3,15 @@ package org.telegram.messenger;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.Bundle;
-import android.text.InputType;
-import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.Toast;
+import androidx.collection.LongSparseArray;
 
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
-import androidx.collection.LongSparseArray;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.FragmentActivity;
 
 import org.telegram.tgnet.TLRPC;
-import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
-import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ChatActivity;
 
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -60,7 +52,7 @@ public class HiddenChats {
         return hidden(account).contains(dialogId);
     }
 
-    private static void set(int account, long dialogId, boolean hidden) {
+    public static void set(int account, long dialogId, boolean hidden) {
         Set<String> s = ids(account);
         if (hidden) s.add(Long.toString(dialogId)); else s.remove(Long.toString(dialogId));
         prefs().edit().putStringSet(key(account), s).commit();
@@ -117,30 +109,22 @@ public class HiddenChats {
         }
     }
 
-    private static void askPin(BaseFragment fragment, Runnable onSuccess) {
-        Activity activity = fragment.getParentActivity();
-        if (activity == null) return;
-        String saved = prefs().getString("pin", null);
-        EditText input = new EditText(activity);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        input.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
-        input.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(12), AndroidUtilities.dp(24), AndroidUtilities.dp(12));
-        AlertDialog.Builder b = new AlertDialog.Builder(activity);
-        b.setTitle(saved == null ? "Yangi PIN yarating (kamida 4 raqam)" : "PIN kodni kiriting");
-        b.setView(input);
-        b.setPositiveButton("OK", (dialog, which) -> {
-            String pin = input.getText().toString();
-            if (saved == null && pin.length() >= 4) {
-                prefs().edit().putString("pin", hash(pin)).apply();
-                onSuccess.run();
-            } else if (saved != null && saved.equals(hash(pin))) {
-                onSuccess.run();
-            } else {
-                Toast.makeText(activity, "PIN noto'g'ri", Toast.LENGTH_SHORT).show();
-            }
-        });
-        b.setNegativeButton("Bekor qilish", null);
-        fragment.showDialog(b.create());
+    public static boolean hasPin() {
+        return prefs().getString("pin", null) != null;
+    }
+
+    public static boolean checkPin(String pin) {
+        return hash(pin).equals(prefs().getString("pin", null));
+    }
+
+    public static void savePin(String pin) {
+        prefs().edit().putString("pin", hash(pin)).apply();
+    }
+
+    public static ArrayList<Long> list(int account) {
+        ArrayList<Long> list = new ArrayList<>();
+        for (String s : ids(account)) list.add(Long.parseLong(s));
+        return list;
     }
 
     public static boolean canUseFingerprint() {
@@ -148,15 +132,16 @@ public class HiddenChats {
     }
 
     static void withPin(BaseFragment fragment, Runnable onSuccess) {
-        askPin(fragment, onSuccess);
+        fragment.presentFragment(new org.telegram.ui.PicogramHiddenActivity(false, onSuccess));
     }
 
     public static void open(BaseFragment fragment) {
-        Runnable show = () -> showList(fragment);
+        Runnable show = () -> fragment.presentFragment(new org.telegram.ui.PicogramHiddenActivity(true, null));
+        Runnable askPin = () -> fragment.presentFragment(new org.telegram.ui.PicogramHiddenActivity(false, null));
         Activity activity = fragment.getParentActivity();
         if (!(activity instanceof FragmentActivity) || prefs().getString("pin", null) == null
                 || !PicogramTools.fingerprintEnabled() || !canUseFingerprint()) {
-            askPin(fragment, show);
+            askPin.run();
             return;
         }
         BiometricPrompt prompt = new BiometricPrompt((FragmentActivity) activity, ContextCompat.getMainExecutor(activity), new BiometricPrompt.AuthenticationCallback() {
@@ -169,7 +154,7 @@ public class HiddenChats {
             public void onAuthenticationError(int code, CharSequence message) {
                 if (code == BiometricPrompt.ERROR_NEGATIVE_BUTTON || code == BiometricPrompt.ERROR_LOCKOUT
                         || code == BiometricPrompt.ERROR_LOCKOUT_PERMANENT) {
-                    askPin(fragment, show);
+                    askPin.run();
                 }
             }
         });
@@ -179,7 +164,7 @@ public class HiddenChats {
                 .build());
     }
 
-    private static String title(int account, long id) {
+    public static String title(int account, long id) {
         MessagesController c = MessagesController.getInstance(account);
         if (DialogObject.isEncryptedDialog(id)) {
             TLRPC.EncryptedChat e = c.getEncryptedChat(DialogObject.getEncryptedChatId(id));
@@ -192,111 +177,5 @@ public class HiddenChats {
         }
         TLRPC.Chat chat = c.getChat(-id);
         return chat == null ? "Guruh " + id : chat.title;
-    }
-
-    private static void showList(BaseFragment fragment) {
-        Activity activity = fragment.getParentActivity();
-        if (activity == null) return;
-        int account = fragment.getCurrentAccount();
-        ArrayList<Long> list = new ArrayList<>();
-        for (String s : ids(account)) list.add(Long.parseLong(s));
-        CharSequence[] names = new CharSequence[list.size()];
-        for (int i = 0; i < names.length; i++) names[i] = title(account, list.get(i));
-        AlertDialog.Builder b = new AlertDialog.Builder(activity);
-        b.setTitle("Yashirin chatlar");
-        if (names.length == 0) {
-            b.setMessage("Hozircha bo'sh. Chat qo'shish uchun + ni bosing.");
-        } else {
-            b.setItems(names, (dialog, which) -> actions(fragment, list.get(which), names[which]));
-        }
-        b.setPositiveButton("+", (dialog, which) -> showPicker(fragment));
-        b.setNegativeButton("Yopish", null);
-        b.setNeutralButton("PINni o'zgartirish", (dialog, which) -> changePin(fragment));
-        fragment.showDialog(b.create());
-    }
-
-    private static EditText pinField(Activity activity, String hint) {
-        EditText input = new EditText(activity);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        input.setHint(hint);
-        input.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
-        input.setHintTextColor(Theme.getColor(Theme.key_dialogTextHint));
-        input.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(12), AndroidUtilities.dp(24), AndroidUtilities.dp(12));
-        return input;
-    }
-
-    private static void changePin(BaseFragment fragment) {
-        AndroidUtilities.runOnUIThread(() -> {
-            Activity activity = fragment.getParentActivity();
-            if (activity == null) return;
-            EditText first = pinField(activity, "Yangi PIN (kamida 4 raqam)");
-            EditText second = pinField(activity, "Yangi PINni takrorlang");
-            LinearLayout layout = new LinearLayout(activity);
-            layout.setOrientation(LinearLayout.VERTICAL);
-            layout.addView(first);
-            layout.addView(second);
-            AlertDialog.Builder b = new AlertDialog.Builder(activity);
-            b.setTitle("PINni o'zgartirish");
-            b.setView(layout);
-            b.setPositiveButton("Saqlash", (dialog, which) -> {
-                String pin = first.getText().toString();
-                String message;
-                if (pin.length() < 4) {
-                    message = "PIN kamida 4 raqam bo'lsin";
-                } else if (!pin.equals(second.getText().toString())) {
-                    message = "PINlar mos kelmadi";
-                } else {
-                    prefs().edit().putString("pin", hash(pin)).apply();
-                    message = "PIN o'zgartirildi";
-                }
-                Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
-            });
-            b.setNegativeButton("Bekor qilish", null);
-            fragment.showDialog(b.create());
-        }, 200);
-    }
-
-    private static void showPicker(BaseFragment fragment) {
-        AndroidUtilities.runOnUIThread(() -> {
-            Activity activity = fragment.getParentActivity();
-            if (activity == null) return;
-            int account = fragment.getCurrentAccount();
-            ArrayList<Long> list = new ArrayList<>();
-            ArrayList<CharSequence> names = new ArrayList<>();
-            for (TLRPC.Dialog d : MessagesController.getInstance(account).getAllDialogs()) {
-                if (!(d instanceof TLRPC.TL_dialog) || isHidden(account, d.id)) continue;
-                list.add(d.id);
-                names.add(title(account, d.id));
-            }
-            AlertDialog.Builder b = new AlertDialog.Builder(activity);
-            b.setTitle("Yashirish uchun tanlang");
-            b.setItems(names.toArray(new CharSequence[0]), (dialog, which) -> {
-                set(account, list.get(which), true);
-                AndroidUtilities.runOnUIThread(() -> showList(fragment), 200);
-            });
-            b.setNegativeButton("Bekor qilish", null);
-            fragment.showDialog(b.create());
-        }, 200);
-    }
-
-    private static void actions(BaseFragment fragment, long id, CharSequence name) {
-        AndroidUtilities.runOnUIThread(() -> {
-            Activity activity = fragment.getParentActivity();
-            if (activity == null) return;
-            AlertDialog.Builder b = new AlertDialog.Builder(activity);
-            b.setTitle(name);
-            b.setItems(new CharSequence[]{"Ochish", "Yashirinlikdan chiqarish"}, (dialog, which) -> {
-                if (which == 1) {
-                    set(fragment.getCurrentAccount(), id, false);
-                    return;
-                }
-                Bundle args = new Bundle();
-                if (DialogObject.isEncryptedDialog(id)) args.putInt("enc_id", DialogObject.getEncryptedChatId(id));
-                else if (id > 0) args.putLong("user_id", id);
-                else args.putLong("chat_id", -id);
-                fragment.presentFragment(new ChatActivity(args));
-            });
-            fragment.showDialog(b.create());
-        }, 200);
     }
 }

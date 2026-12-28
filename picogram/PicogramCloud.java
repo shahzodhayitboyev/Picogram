@@ -26,36 +26,63 @@ public class PicogramCloud {
     private static final long CACHE_MS = 10 * 60 * 1000;
 
     static final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private static final ConcurrentHashMap<Long, int[]> colors = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, int[]> styles = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Long, Long> checked = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, Boolean> verified = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Long, Long> verifiedChecked = new ConcurrentHashMap<>();
     private static final HashSet<Long> refreshed = new HashSet<>();
 
     private static String token;
     private static long tokenUntil;
 
-    /** Boshqa foydalanuvchining rangi; hali yuklanmagan bo'lsa 0 qaytadi va fonda so'raladi. */
-    public static int colorOf(long userId, View view) {
+    /** Hujjat maydonlari; hujjat yo'q bo'lsa null. Faqat worker oqimida. */
+    private static JSONObject fields(String path) throws Exception {
+        HttpURLConnection c = open("https://firestore.googleapis.com/v1/" + DOCS + "/" + path);
+        c.setRequestProperty("Authorization", "Bearer " + token());
+        return c.getResponseCode() == 404 ? null : new JSONObject(read(c)).getJSONObject("fields");
+    }
+
+    private static int number(JSONObject fields, String key) {
+        JSONObject v = fields == null ? null : fields.optJSONObject(key);
+        return v == null ? 0 : v.optInt("integerValue");
+    }
+
+    /** Boshqa foydalanuvchining bezagi {rang, belgi, effekt, halqa}; yuklanguncha nollar. */
+    public static int[] styleOf(long userId, View view) {
         Long last = checked.get(userId);
         if (last == null || System.currentTimeMillis() - last > CACHE_MS) {
             checked.put(userId, System.currentTimeMillis());
             worker.execute(() -> {
                 try {
-                    HttpURLConnection c = open("https://firestore.googleapis.com/v1/" + DOCS + "/colors/" + userId);
-                    c.setRequestProperty("Authorization", "Bearer " + token());
-                    int color = 0;
-                    if (c.getResponseCode() != 404) {
-                        JSONObject fields = new JSONObject(read(c)).getJSONObject("fields");
-                        color = Integer.parseInt(fields.getJSONObject("color").getString("integerValue"));
-                    }
-                    colors.put(userId, new int[]{color});
-                    view.postInvalidate();
+                    JSONObject f = fields("colors/" + userId);
+                    styles.put(userId, new int[]{number(f, "color"), number(f, "badge"), number(f, "effect"), number(f, "ring")});
+                    if (view != null) view.postInvalidate();
                 } catch (Exception e) {
                     FileLog.e(e);
                 }
             });
         }
-        int[] value = colors.get(userId);
-        return value == null ? 0 : value[0];
+        int[] value = styles.get(userId);
+        return value == null ? new int[4] : value;
+    }
+
+    /** badges/{id}: admin bot orqali beriladigan Picogram tasdig'i. */
+    public static boolean verified(long userId, View view) {
+        Long last = verifiedChecked.get(userId);
+        if (userId > 0 && (last == null || System.currentTimeMillis() - last > CACHE_MS)) {
+            verifiedChecked.put(userId, System.currentTimeMillis());
+            worker.execute(() -> {
+                try {
+                    JSONObject f = fields("badges/" + userId);
+                    JSONObject v = f == null ? null : f.optJSONObject("verified");
+                    verified.put(userId, v != null && v.optBoolean("booleanValue"));
+                    if (view != null) view.postInvalidate();
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+            });
+        }
+        return Boolean.TRUE.equals(verified.get(userId));
     }
 
     private static final ConcurrentHashMap<Long, Long> premium = new ConcurrentHashMap<>();
@@ -93,18 +120,24 @@ public class PicogramCloud {
     }
 
     /** Har ishga tushishda bir marta yozuvni yangilaydi (30 kunlik egalik muddati uzayadi). */
-    public static synchronized void refreshOwn(long userId, int color) {
-        if (color > 0 && userId > 0 && refreshed.add(userId)) publish(userId, color);
+    public static synchronized void refreshOwn(long userId) {
+        if (userId > 0 && (PicogramColors.selected() > 0 || PicogramPremium.isActive(userId)) && refreshed.add(userId)) publish(userId);
     }
 
-    public static void publish(long userId, int color) {
+    public static void publish(long userId) {
         if (userId <= 0) return;
         worker.execute(() -> {
             try {
                 String bearer = token();
+                // Premiumsiz faqat oddiy ranglar yoziladi (qoidalar boshqasini rad etadi)
+                boolean vip = PicogramPremium.isActive(userId);
+                int color = PicogramColors.selected();
                 JSONObject fields = new JSONObject()
                         .put("uid", new JSONObject().put("stringValue", prefs().getString("uid", "")))
-                        .put("color", new JSONObject().put("integerValue", String.valueOf(color)));
+                        .put("color", integer(!vip && color >= PicogramColors.FIRST_PREMIUM ? 0 : color))
+                        .put("badge", integer(vip ? PicogramColors.badgeStyle() : 0))
+                        .put("effect", integer(vip ? PicogramColors.effect() : 0))
+                        .put("ring", integer(vip ? PicogramColors.ring() : 0));
                 JSONObject write = new JSONObject()
                         .put("update", new JSONObject().put("name", DOCS + "/colors/" + userId).put("fields", fields))
                         .put("updateTransforms", new JSONArray().put(new JSONObject()
@@ -117,6 +150,44 @@ public class PicogramCloud {
                 FileLog.e(e);
             }
         });
+    }
+
+    /** Statistika: kuniga bir marta faqat Telegram ID va server vaqti yoziladi. */
+    public static void ping(long userId) {
+        if (userId <= 0) return;
+        String key = "ping_" + userId;
+        long day = System.currentTimeMillis() / 86400000L;
+        if (prefs().getLong(key, 0) == day) return;
+        prefs().edit().putLong(key, day).apply();
+        worker.execute(() -> {
+            try {
+                String bearer = token();
+                try {
+                    stamp(bearer, "installs/" + userId, true); // faqat birinchi marta o'tadi
+                } catch (Exception ignore) {
+                }
+                stamp(bearer, "active/" + userId, false);
+            } catch (Exception e) {
+                prefs().edit().remove(key).apply();
+                FileLog.e(e);
+            }
+        });
+    }
+
+    private static void stamp(String bearer, String path, boolean onlyNew) throws Exception {
+        JSONObject write = new JSONObject()
+                .put("update", new JSONObject().put("name", DOCS + "/" + path).put("fields", new JSONObject()))
+                .put("updateTransforms", new JSONArray().put(new JSONObject()
+                        .put("fieldPath", "t").put("setToServerValue", "REQUEST_TIME")));
+        if (onlyNew) write.put("currentDocument", new JSONObject().put("exists", false));
+        HttpURLConnection c = open("https://firestore.googleapis.com/v1/" + DOCS + ":commit");
+        c.setRequestProperty("Authorization", "Bearer " + bearer);
+        send(c, "application/json", new JSONObject().put("writes", new JSONArray().put(write)).toString());
+        read(c);
+    }
+
+    private static JSONObject integer(int value) throws Exception {
+        return new JSONObject().put("integerValue", String.valueOf(value));
     }
 
     static SharedPreferences prefs() {

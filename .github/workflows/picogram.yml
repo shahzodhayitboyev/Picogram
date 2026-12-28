@@ -41,6 +41,8 @@ jobs:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           ADMIN_TELEGRAM_ID: ${{ secrets.ADMIN_TELEGRAM_ID }}
+          PICOGRAM_API_URL: ${{ vars.PICOGRAM_API_URL }}
+          PICOGRAM_BOT: ${{ vars.PICOGRAM_BOT }}
         run: |
           cd "${SRC:-.}"
           python3 picogram/apply.py

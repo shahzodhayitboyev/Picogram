@@ -1,0 +1,6 @@
+{
+  "name": "picogram-stars",
+  "private": true,
+  "scripts": { "test": "node --test test/*.test.js" },
+  "dependencies": { "firebase-admin": "^13.0.0" }
+}

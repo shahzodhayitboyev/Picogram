@@ -2,22 +2,17 @@ package org.telegram.messenger;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Bitmap;
-import android.net.Uri;
-import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.net.HttpURLConnection;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
 
-/** Picogram Premium faqat Firestore orqali (server va botsiz). */
+/** Picogram Premium: holat Firestore'da, Stars va admin ruxsati bot orqali. */
 public class PicogramPremium {
 
     public static final String[] PLANS = {"d7", "d30", "d365"};
@@ -32,15 +27,78 @@ public class PicogramPremium {
         return OWNER.equals(String.valueOf(userId));
     }
 
-    public static class State {
-        public String uid = "", info = "", status = "";
-        public final int[] sums = {5000, 15000, 120000};
-        public boolean admin;
-        public long until;
+    private static final String API = "@API_URL@";
+    private static final String BOT = "@BOT@";
+
+    public static boolean botEnabled() {
+        return BOT.length() > 0 || starsEnabled();
     }
 
-    public static class Request {
-        public String uid, tg, name, plan, receipt, updateTime;
+    private static volatile String botName = BOT;
+
+    /** Bot nomi berilmagan bo'lsa, serverdan o'zi so'rab oladi. */
+    private static void botName(Utilities.Callback<String> done) {
+        async(() -> {
+            if (botName.isEmpty()) {
+                botName = new JSONObject(PicogramCloud.read(PicogramCloud.open(API + "/api/bot"))).getString("username");
+            }
+            return botName;
+        }, done);
+    }
+
+    /** Botga adm_ID yuboradi; server yuboruvchi admin ekanini Telegram ID'sidan biladi. */
+    public static void claimAdmin(int account, String uid, Utilities.Callback<Boolean> done) {
+        toBot(account, "/start adm_" + uid, done);
+    }
+
+    /** Admindan so'rash: xabar foydalanuvchi nomidan ketadi, shuning uchun ID'ni soxtalab bo'lmaydi. */
+    public static void requestAdmin(int account, String plan, Utilities.Callback<Boolean> done) {
+        toBot(account, "/start prem_" + plan, done);
+    }
+
+    private static void toBot(int account, String text, Utilities.Callback<Boolean> done) {
+        botName(name -> {
+            if (name == null || name.isEmpty()) done.run(false);
+            else send(account, name, text, done);
+        });
+    }
+
+    private static void send(int account, String name, String text, Utilities.Callback<Boolean> done) {
+        org.telegram.tgnet.TLRPC.TL_contacts_resolveUsername resolve = new org.telegram.tgnet.TLRPC.TL_contacts_resolveUsername();
+        resolve.username = name;
+        org.telegram.tgnet.ConnectionsManager.getInstance(account).sendRequest(resolve, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (!(response instanceof org.telegram.tgnet.TLRPC.TL_contacts_resolvedPeer)
+                    || ((org.telegram.tgnet.TLRPC.TL_contacts_resolvedPeer) response).users.isEmpty()) {
+                done.run(false);
+                return;
+            }
+            org.telegram.tgnet.TLRPC.TL_contacts_resolvedPeer peer = (org.telegram.tgnet.TLRPC.TL_contacts_resolvedPeer) response;
+            MessagesController.getInstance(account).putUsers(peer.users, false);
+            MessagesStorage.getInstance(account).putUsersAndChats(peer.users, peer.chats, true, true);
+            SendMessagesHelper.getInstance(account).sendMessage(
+                    SendMessagesHelper.SendMessageParams.of(text, peer.users.get(0).id));
+            done.run(true);
+        }));
+    }
+    public static final int[] STARS = {50, 150, 1200}; // standart; admin botdan o'zgartiradi (settings/stars)
+
+    public static boolean starsEnabled() {
+        return API.startsWith("https://");
+    }
+
+    /** Vercel serveridan Stars hisobi havolasi; xato bo'lsa null. */
+    public static void invoice(long userId, String plan, Utilities.Callback<String> done) {
+        async(() -> {
+            HttpURLConnection c = PicogramCloud.open(API + "/api/invoice");
+            PicogramCloud.send(c, "application/json", new JSONObject().put("plan", plan).put("userId", String.valueOf(userId)).toString());
+            return new JSONObject(PicogramCloud.read(c)).getString("url");
+        }, done);
+    }
+
+    public static class State {
+        public String uid = "", status = "";
+        public boolean admin;
+        public long until;
     }
 
     private interface Job<T> {
@@ -132,14 +190,16 @@ public class PicogramPremium {
             s.until = readUntil(userId);
             prefs().edit().putLong("until_" + userId, s.until).apply();
             PicogramCloud.forgetPremium(userId);
-            JSONObject settings = get("/settings/payment");
-            if (settings != null) {
-                JSONObject fields = settings.getJSONObject("fields");
-                s.info = string(fields, "info");
-                for (int i = 0; i < PLANS.length; i++) {
-                    JSONObject v = fields.optJSONObject(PLANS[i]);
-                    if (v != null) s.sums[i] = v.optInt("integerValue", s.sums[i]);
+            try {
+                JSONObject prices = get("/settings/stars");
+                if (prices != null) {
+                    for (int i = 0; i < PLANS.length; i++) {
+                        JSONObject v = prices.getJSONObject("fields").optJSONObject(PLANS[i]);
+                        if (v != null) STARS[i] = v.optInt("integerValue", STARS[i]);
+                    }
                 }
+            } catch (Exception e) {
+                FileLog.e(e);
             }
             s.admin = get("/admins/" + s.uid) != null;
             if (isOwner(userId)) {
@@ -149,83 +209,9 @@ public class PicogramPremium {
                 }
                 s.until = FOREVER;
             }
-            JSONObject request = get("/requests/" + s.uid);
-            if (request != null && String.valueOf(userId).equals(string(request.getJSONObject("fields"), "tg"))) {
-                s.status = string(request.getJSONObject("fields"), "status");
-            }
+            JSONObject request = get("/bot_requests/" + userId);
+            if (request != null) s.status = string(request.getJSONObject("fields"), "status");
             return s;
-        }, done);
-    }
-
-    public static void submit(long userId, String name, String plan, Uri image, Utilities.Callback<Boolean> done) {
-        async(() -> {
-            Bitmap bitmap = ImageLoader.loadBitmap(null, image, 1280, 1280, true);
-            String receipt = "";
-            // Firestore hujjati 1 MB dan oshmasligi kerak
-            for (int quality = 80; quality >= 20; quality -= 20) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out);
-                receipt = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
-                if (receipt.length() < 700000) break;
-            }
-            PicogramCloud.token();
-            String uid = PicogramCloud.prefs().getString("uid", "");
-            JSONObject fields = new JSONObject()
-                    .put("tg", str(String.valueOf(userId)))
-                    .put("name", str(name.length() > 60 ? name.substring(0, 60) : name))
-                    .put("plan", str(plan))
-                    .put("receipt", str(receipt))
-                    .put("status", str("pending"));
-            JSONObject request = write("/requests/" + uid, fields).put("updateTransforms", new JSONArray()
-                    .put(new JSONObject().put("fieldPath", "t").put("setToServerValue", "REQUEST_TIME")));
-            post(":commit", new JSONObject().put("writes", new JSONArray().put(request)));
-            return true;
-        }, done);
-    }
-
-    // ---- admin (huquqni Firestore qoidalari tekshiradi)
-
-    public static void pending(Utilities.Callback<ArrayList<Request>> done) {
-        async(() -> {
-            JSONObject query = new JSONObject()
-                    .put("from", new JSONArray().put(new JSONObject().put("collectionId", "requests")))
-                    .put("where", new JSONObject().put("fieldFilter", new JSONObject()
-                            .put("field", new JSONObject().put("fieldPath", "status"))
-                            .put("op", "EQUAL").put("value", str("pending"))))
-                    .put("limit", 10);
-            JSONArray rows = new JSONArray(post(":runQuery", new JSONObject().put("structuredQuery", query)));
-            ArrayList<Request> list = new ArrayList<>();
-            for (int i = 0; i < rows.length(); i++) {
-                JSONObject doc = rows.getJSONObject(i).optJSONObject("document");
-                if (doc == null) continue;
-                JSONObject fields = doc.getJSONObject("fields");
-                Request r = new Request();
-                r.uid = doc.getString("name").substring(doc.getString("name").lastIndexOf('/') + 1);
-                r.updateTime = doc.getString("updateTime");
-                r.tg = string(fields, "tg");
-                r.name = string(fields, "name");
-                r.plan = string(fields, "plan");
-                r.receipt = string(fields, "receipt");
-                list.add(r);
-            }
-            return list;
-        }, done);
-    }
-
-    /** Tasdiqlash va muddat bitta commit'da: ikki marta bosilsa qayta qo'shilmaydi. */
-    public static void decide(Request r, boolean approve, Utilities.Callback<Boolean> done) {
-        async(() -> {
-            JSONObject status = write("/requests/" + r.uid, new JSONObject().put("status", str(approve ? "approved" : "rejected")))
-                    .put("updateMask", new JSONObject().put("fieldPaths", new JSONArray().put("status")))
-                    .put("currentDocument", new JSONObject().put("updateTime", r.updateTime));
-            JSONArray writes = new JSONArray().put(status);
-            if (approve) {
-                long tg = Long.parseLong(r.tg);
-                int days = DAYS[java.util.Arrays.asList(PLANS).indexOf(r.plan)];
-                writes.put(untilWrite(tg, Math.max(System.currentTimeMillis(), readUntil(tg)) + days * DAY));
-            }
-            post(":commit", new JSONObject().put("writes", writes));
-            return true;
         }, done);
     }
 
@@ -235,17 +221,6 @@ public class PicogramPremium {
             long until = days == 0 ? 0 : Math.max(System.currentTimeMillis(), readUntil(tg)) + days * DAY;
             post(":commit", new JSONObject().put("writes", new JSONArray().put(untilWrite(tg, until))));
             PicogramCloud.forgetPremium(tg);
-            return true;
-        }, done);
-    }
-
-    public static void saveSettings(String info, int[] sums, Utilities.Callback<Boolean> done) {
-        async(() -> {
-            JSONObject fields = new JSONObject().put("info", str(info));
-            for (int i = 0; i < PLANS.length; i++) {
-                fields.put(PLANS[i], new JSONObject().put("integerValue", String.valueOf(sums[i])));
-            }
-            post(":commit", new JSONObject().put("writes", new JSONArray().put(write("/settings/payment", fields))));
             return true;
         }, done);
     }

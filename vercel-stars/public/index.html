@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Picogram Premium</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef3ff;--card:#fff;--ink:#101a33;--muted:#5d6880;--blue:#0a7cff;--gold:#eaa414}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1426;--card:#18213a;--ink:#f1f4ff;--muted:#9ba6c2}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:26rem;margin:auto;padding:2rem 1.25rem}
+h1{font-size:2rem;line-height:1.1;margin:0 0 .5rem}
+p{color:var(--muted);margin:0 0 1.5rem}
+label{font-weight:600;display:block;margin-bottom:.4rem}
+input,button{font:inherit;color:var(--ink);width:100%;border-radius:14px;padding:.9rem 1rem}
+input{background:var(--card);border:2px solid transparent;margin-bottom:1.5rem}
+button{display:flex;justify-content:space-between;background:var(--card);border:2px solid transparent;margin-bottom:.6rem;font-weight:600;cursor:pointer}
+button b{color:var(--gold)}
+button:disabled{opacity:.5}
+input:focus-visible,button:focus-visible{outline:none;border-color:var(--blue)}
+#note{min-height:1.5em;margin-top:1rem}
+a{color:var(--blue);font-weight:600}
+h2{font-size:1rem;margin:1.5rem 0 .6rem}
+.ask{display:flex;justify-content:space-between;background:var(--card);border:2px solid transparent;border-radius:14px;padding:.9rem 1rem;margin-bottom:.6rem;color:var(--ink);text-decoration:none}
+.ask:focus-visible{outline:none;border-color:var(--blue)}
+</style>
+</head>
+<body>
+<main>
+<h1>Picogram Premium</h1>
+<p>Maxsus profil ranglari, jonli fon va oltin belgi. Stars bilan sotib oling yoki admindan so‘rang. Bu Telegram Premium emas.</p>
+<h2>Stars bilan sotib olish</h2>
+<label for="id">Telegram ID raqamingiz</label>
+<input id="id" inputmode="numeric" placeholder="Masalan: 123456789" autocomplete="off">
+<button data-plan="d7"><span>7 kun</span><b>50 ⭐</b></button>
+<button data-plan="d30"><span>30 kun</span><b>150 ⭐</b></button>
+<button data-plan="d365"><span>365 kun</span><b>1200 ⭐</b></button>
+<p id="note" role="status"></p>
+<section id="admin" hidden>
+<h2>Admindan olish</h2>
+<p>Bot ochiladi, «Start» ni bosing: so‘rov adminga boradi.</p>
+<a class="ask" data-ask="d7" target="_blank" rel="noopener"><span>7 kun</span><span>So‘rash →</span></a>
+<a class="ask" data-ask="d30" target="_blank" rel="noopener"><span>30 kun</span><span>So‘rash →</span></a>
+<a class="ask" data-ask="d365" target="_blank" rel="noopener"><span>365 kun</span><span>So‘rash →</span></a>
+</section>
+</main>
+<script>
+const id = document.getElementById('id'), note = document.getElementById('note');
+id.value = new URLSearchParams(location.search).get('id') || '';
+const buttons = [...document.querySelectorAll('button')];
+buttons.forEach((button) => button.addEventListener('click', async () => {
+  const userId = id.value.trim();
+  if (!/^\d{5,20}$/.test(userId)) { note.textContent = 'Telegram ID faqat raqamlardan iborat bo‘ladi. Uni tekshiring.'; id.focus(); return; }
+  buttons.forEach((b) => (b.disabled = true));
+  note.textContent = 'To‘lov havolasi tayyorlanmoqda…';
+  try {
+    const res = await fetch('/api/invoice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: button.dataset.plan, userId }) });
+    if (!res.ok) throw new Error();
+    const { url } = await res.json();
+    const link = document.createElement('a');
+    link.href = url;
+    link.textContent = 'Telegramda to‘lash';
+    note.replaceChildren(link);
+  } catch {
+    note.textContent = 'Havola yaratilmadi. Birozdan keyin qayta urinib ko‘ring.';
+  }
+  buttons.forEach((b) => (b.disabled = false));
+}));
+fetch('/api/bot').then((res) => (res.ok ? res.json() : Promise.reject())).then(({ username, prices }) => {
+  buttons.forEach((b) => (b.querySelector('b').textContent = `${prices[b.dataset.plan]} ⭐`));
+  document.querySelectorAll('[data-ask]').forEach((a) => (a.href = `https://t.me/${username}?start=prem_${a.dataset.ask}`));
+  document.getElementById('admin').hidden = false;
+}).catch(() => {});
+</script>
+</body>
+</html>

@@ -1,48 +1,57 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // admin hujjati faqat Firebase Console'da qo'lda yaratiladi
+    // admin yozuvini faqat server (bot) yaratadi
     function admin() {
       return request.auth != null && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
     match /admins/{uid} {
       allow get: if request.auth != null && request.auth.uid == uid;
     }
-    match /settings/payment {
-      allow get: if request.auth != null;
-      allow write: if admin();
-    }
     match /premium_public/{userId} {
       allow get: if request.auth != null;
       allow write: if admin();
     }
-    match /requests/{uid} {
-      function valid() {
-        let d = request.resource.data;
-        return request.auth != null && request.auth.uid == uid
-          && d.keys().hasOnly(['tg', 'name', 'plan', 'receipt', 'status', 't'])
-          && d.tg is string && d.tg.matches('[0-9]{5,20}')
-          && d.name is string && d.name.size() <= 64
-          && d.plan in ['d7', 'd30', 'd365']
-          && d.receipt is string && d.receipt.size() < 900000
-          && d.status == 'pending'
-          && d.t == request.time;
-      }
-      allow get: if (request.auth != null && request.auth.uid == uid) || admin();
-      allow list: if admin();
-      allow create, update: if valid() || admin();
+    // botga kelgan Premium so'rovlari: faqat server yozadi
+    match /bot_requests/{userId} {
+      allow get: if request.auth != null;
+    }
+    // narxlarni faqat bot (server) o'zgartiradi
+    match /settings/stars {
+      allow get: if request.auth != null;
+    }
+    // statistika: ilova faqat server vaqtini yozadi, o'qish faqat serverda
+    function stamp(id) {
+      return request.auth != null && id.matches('[0-9]{5,20}')
+        && request.resource.data.keys().hasOnly(['t'])
+        && request.resource.data.t == request.time;
+    }
+    match /installs/{id} {
+      allow create: if stamp(id);
+    }
+    match /active/{id} {
+      allow create, update: if stamp(id);
+    }
+    // tasdiqlangan belgisini faqat admin bot beradi
+    match /badges/{userId} {
+      allow get: if request.auth != null;
     }
     match /colors/{userId} {
       function valid() {
         return request.auth != null
           && userId.matches('[0-9]+')
-          && request.resource.data.keys().hasOnly(['uid', 'color', 't'])
+          && request.resource.data.keys().hasOnly(['uid', 'color', 'badge', 'effect', 'ring', 't'])
           && request.resource.data.uid == request.auth.uid
           && request.resource.data.color is int
-          && request.resource.data.color >= 0
-          && (request.resource.data.color <= 10
-              || (request.resource.data.color <= 14
-                  && get(/databases/$(database)/documents/premium_public/$(userId)).data.until > request.time))
+          && request.resource.data.color >= 0 && request.resource.data.color <= 26
+          && request.resource.data.get('badge', 0) is int
+          && request.resource.data.get('effect', 0) is int
+          && request.resource.data.get('ring', 0) is int
+          && ((request.resource.data.color <= 10
+                && request.resource.data.get('badge', 0) == 0
+                && request.resource.data.get('effect', 0) == 0
+                && request.resource.data.get('ring', 0) == 0)
+              || get(/databases/$(database)/documents/premium_public/$(userId)).data.until > request.time)
           && request.resource.data.t == request.time;
       }
       allow get: if request.auth != null;
