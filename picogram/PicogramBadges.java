@@ -49,20 +49,70 @@ public class PicogramBadges {
         };
     }
 
+    public static final int TAG = -3; // foydalanuvchining o'z yozuvi
+
+    public static String tagOf(long userId) {
+        boolean own = userId == UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
+        String tag = own ? PicogramColors.tag(userId) : PicogramCloud.tagOf(userId);
+        return tag.length() > 10 ? tag.substring(0, 10) : tag;
+    }
+
+    private static android.graphics.Paint tagPaint(int height) {
+        android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        paint.setTextSize(height * 0.62f);
+        paint.setTypeface(AndroidUtilities.bold());
+        paint.setTextAlign(android.graphics.Paint.Align.CENTER);
+        return paint;
+    }
+
+    public static int tagWidth(String tag, int height) {
+        return Math.round(tagPaint(height).measureText(tag) + height * 0.6f);
+    }
+
+    static boolean shimmer = true; // Lite variantda o'chiriladi
+
+    /** Rang-barang, yaltiraydigan to'rtburchak ichidagi yozuv. */
+    public static void drawTag(Canvas canvas, String tag, int left, int top, int height, View host) {
+        android.graphics.Paint paint = tagPaint(height);
+        float width = tagWidth(tag, height), radius = height * 0.22f;
+        android.graphics.RectF box = new android.graphics.RectF(left, top + height * 0.06f, left + width, top + height * 0.94f);
+        float phase = shimmer ? (android.os.SystemClock.uptimeMillis() % 2400) / 2400f : 0f;
+        // ranglar chapdan o'ngga oqadi
+        float shift = phase * width * 2;
+        paint.setShader(new LinearGradient(box.left + shift, 0, box.left + shift + width * 2, 0,
+                new int[]{0xffff3d77, 0xffff9a1f, 0xff18b85a, 0xff1f9bff, 0xff9b4dff, 0xffff3d77},
+                null, Shader.TileMode.REPEAT));
+        canvas.drawRoundRect(box, radius, radius, paint);
+        if (shimmer) { // ustidan o'tadigan oq yaltirash
+            float x = box.left - width + phase * width * 3;
+            paint.setShader(new LinearGradient(x, box.top, x + width * 0.5f, box.bottom,
+                    new int[]{0x00ffffff, 0xaaffffff, 0x00ffffff}, null, Shader.TileMode.CLAMP));
+            canvas.drawRoundRect(box, radius, radius, paint);
+        }
+        paint.setShader(null);
+        paint.setColor(0xffffffff);
+        paint.setShadowLayer(height * 0.08f, 0, height * 0.04f, 0x99000000);
+        canvas.drawText(tag, box.centerX(), box.centerY() - (paint.ascent() + paint.descent()) / 2f, paint);
+        if (shimmer && host != null) host.postInvalidateDelayed(40);
+    }
+
     public static ArrayList<Integer> of(long userId, View view) {
         ArrayList<Integer> list = new ArrayList<>(3);
         if (userId <= 0) return list;
         boolean own = userId == UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
-        if (PicogramPremium.isOwner(userId)) list.add(FOUNDER);
+        if (PicogramPremium.isOwner(userId)
+                && !(own ? PicogramColors.founderHidden(userId) : PicogramCloud.founderHidden(userId, view))) list.add(FOUNDER);
         if (PicogramCloud.verified(userId, view)) list.add(VERIFIED);
         boolean premium = own || PicogramPremium.isOwner(userId) ? PicogramPremium.isActive(userId) : PicogramCloud.premiumUntil(userId, view) > System.currentTimeMillis();
-        int picked = own ? PicogramColors.badgeStyle() : PicogramCloud.styleOf(userId, view)[1];
-        if (premium || PicogramCloud.owns(userId, "badge", picked, view)) {
-            int style = own ? PicogramColors.badgeStyle() : PicogramCloud.styleOf(userId, view)[1];
+        int picked = own ? PicogramColors.badgeStyle(userId) : PicogramCloud.styleOf(userId, view)[1];
+        boolean visible = own ? PicogramColors.badgeVisible(userId) : PicogramCloud.badgeVisible(userId, view);
+        if (visible && (premium || PicogramCloud.owns(userId, "badge", picked, view))) {
+            int style = own ? PicogramColors.badgeStyle(userId) : PicogramCloud.styleOf(userId, view)[1];
             if (style < 0 || style >= STYLES.length) style = 0;
             // admin tasdig'i bo'lsa, bir xil galochka ikki marta chiqmasin
             if (style != 0 || !list.contains(VERIFIED)) list.add(style);
         }
+        if (premium && !tagOf(userId).isEmpty()) list.add(TAG);
         return list;
     }
 
@@ -84,9 +134,15 @@ public class PicogramBadges {
         ArrayList<Integer> list = of(userId, cell);
         if (list.isEmpty()) return;
         int size = AndroidUtilities.dp(18), gap = AndroidUtilities.dp(3);
-        float width = list.size() * (size + gap);
+        float width = 0;
+        for (int kind : list) width += (kind == TAG ? tagWidth(tagOf(userId), size) : size) + gap;
         int left = Math.round(Math.min(nameRight, maxRight - width)) + gap;
         for (int kind : list) {
+            if (kind == TAG) {
+                drawTag(canvas, tagOf(userId), left, Math.round(top), size, cell);
+                left += tagWidth(tagOf(userId), size) + gap;
+                continue;
+            }
             Icon icon = new Icon(kind);
             icon.setBounds(left, Math.round(top), left + size, Math.round(top) + size);
             icon.draw(canvas);
@@ -105,6 +161,7 @@ public class PicogramBadges {
                 ArrayList<Integer> list = of(userId, root);
                 if (list.isEmpty()) return;
                 Badges badges = new Badges(userId, list);
+                badges.host = root;
                 badges.setBounds(0, 0, badges.getIntrinsicWidth(), badges.getIntrinsicHeight());
                 ((TextView) root).setCompoundDrawablePadding(AndroidUtilities.dp(4));
                 ((TextView) root).setCompoundDrawables(null, null, badges, null);
@@ -123,28 +180,39 @@ public class PicogramBadges {
             if (current != null) view.setRightDrawable2(null);
             return;
         }
-        if (current != null && ((Badges) current).list.equals(list) && ((Badges) current).userId == userId) return;
-        view.setRightDrawable2(new Badges(userId, list));
+        if (current != null && ((Badges) current).list.equals(list) && ((Badges) current).tag.equals(tagOf(userId)) && ((Badges) current).userId == userId) return;
+        Badges badges = new Badges(userId, list);
+        badges.host = view;
+        view.setRightDrawable2(badges);
     }
 
     public static class Badges extends Drawable {
         private final long userId;
         private final ArrayList<Integer> list;
+        private final String tag;
         private boolean pressed;
+        View host; // animatsiya uchun qayta chiziladigan oyna
         private float downX, downY;
 
         Badges(long userId, ArrayList<Integer> list) {
             this.userId = userId;
             this.list = list;
+            this.tag = tagOf(userId);
         }
 
         @Override
         public void draw(Canvas canvas) {
             int size = getBounds().height();
-            float step = list.size() > 1 ? (getBounds().width() - size) / (float) (list.size() - 1) : 0;
+            int left0 = getBounds().left, gap = AndroidUtilities.dp(3);
             for (int i = 0; i < list.size(); i++) {
+                int at = left0;
+                left0 += (list.get(i) == TAG ? tagWidth(tag, size) : size) + gap;
+                if (list.get(i) == TAG) {
+                    drawTag(canvas, tag, at, getBounds().top, size, host);
+                    continue;
+                }
                 Icon icon = new Icon(list.get(i));
-                int left = getBounds().left + Math.round(step * i);
+                int left = at;
                 icon.setBounds(left, getBounds().top, left + size, getBounds().bottom);
                 icon.draw(canvas);
             }
@@ -176,7 +244,9 @@ public class PicogramBadges {
 
         @Override
         public int getIntrinsicWidth() {
-            return AndroidUtilities.dp(20 * list.size() + 3 * (list.size() - 1));
+            int width = AndroidUtilities.dp(3) * (list.size() - 1);
+            for (int kind : list) width += kind == TAG ? tagWidth(tag, AndroidUtilities.dp(20)) : AndroidUtilities.dp(20);
+            return width;
         }
 
         @Override
@@ -360,13 +430,15 @@ public class PicogramBadges {
     }
 
     private static String title(int kind) {
+        if (kind == TAG) return "Shaxsiy yozuv";
         return kind == FOUNDER ? "Picogram asoschisi" : kind == VERIFIED ? "Tasdiqlangan hisob" : "Picogram Premium · " + STYLES[kind];
     }
 
     private static String about(int kind) {
+        if (kind == TAG) return "Foydalanuvchi o'zi yozgan so'z.";
         if (kind == FOUNDER) return "Bu hisob Picogram ilovasi egasiga tegishli.";
-        if (kind == VERIFIED) return "Bu hisob Picogram ma'muriyati tomonidan tasdiqlangan. Bu Telegramning rasmiy tasdiqlash belgisi emas.";
-        return "Foydalanuvchi Picogram Premium obunachisi: maxsus ranglar, jonli fon, effektlar, avatar halqasi va belgidan foydalanadi. Bu Telegram Premium emas va Telegramning rasmiy tasdiqlash belgisi emas.";
+        if (kind == VERIFIED) return "Bu hisob Picogram ma'muriyati tomonidan tasdiqlangan.";
+        return "Foydalanuvchi Picogram Premium obunachisi: maxsus ranglar, jonli fon, effektlar, avatar halqasi va belgidan foydalanadi.";
     }
 
     private static TextView text(Context context, String value, int size, int colorKey) {
@@ -385,7 +457,13 @@ public class PicogramBadges {
         page.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(8), AndroidUtilities.dp(24), AndroidUtilities.dp(16));
         for (int kind : list) {
             ImageView icon = new ImageView(context);
-            icon.setImageDrawable(new Icon(kind));
+            if (kind == TAG) {
+                Badges badges = new Badges(userId, new ArrayList<>(java.util.Collections.singletonList(TAG)));
+                badges.host = icon;
+                icon.setImageDrawable(badges);
+            } else {
+                icon.setImageDrawable(new Icon(kind));
+            }
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             page.addView(icon, LayoutHelper.createLinear(72, 72, Gravity.CENTER_HORIZONTAL, 0, 16, 0, 0));
             TextView title = text(context, title(kind), 20, Theme.key_dialogTextBlack);

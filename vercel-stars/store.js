@@ -4,11 +4,11 @@ const { DAY, adminId, quiet, givePremium, FOREVER_DAYS, MAX_STARS } = require('.
 const KINDS = require('./kinds');
 
 const button = (text, callback_data) => ({ text, callback_data });
-const back = { inline_keyboard: [[button('⬅️ Store', 'a:store')], [button('🏠 Menyu', 'a:menu')]] };
+const back = { inline_keyboard: [[button('❌ Bekor qilish', 'a:store')], [button('🏠 Menyu', 'a:menu')]] };
 const storeMenu = { inline_keyboard: [
-  [button('➕ Mahsulot qo\'shish', 'a:sadd'), button('🗂 Mahsulotlar', 'a:sitems')],
-  [button('🎟 Promo kod yaratish', 'a:promo'), button('📋 Kodlar', 'a:codes')],
-  [button('⬅️ Menyu', 'a:menu')],
+  [button('🛍 Mahsulotlarim', 'a:sitems')],
+  [button('➕ Yangi mahsulot', 'a:sadd')],
+  [button('⬅️ Bosh menyu', 'a:menu')],
 ] };
 const newId = (n = 8) => Array.from({ length: n }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[crypto.randomInt(32)]).join('');
 const items = (store) => store.collection('store_items');
@@ -35,8 +35,12 @@ async function give(call, store, chat_id, userId, item) {
     await own(store, userId, item);
     return call('sendMessage', { chat_id, text: `✅ ${item.title} sizniki. Picogram → Premium → bezaklar bo'limida tanlang.` });
   }
-  await deliver(call, chat_id, item);
+  if (item.message) await deliver(call, chat_id, item);
   if (item.set) await call('sendMessage', { chat_id, text: `Stikerlarni qo'shish: https://t.me/addstickers/${item.set}` });
+  for (const part of item.extra || []) {
+    await deliver(call, chat_id, part);
+    if (part.set) await call('sendMessage', { chat_id, text: `Stikerlarni qo'shish: https://t.me/addstickers/${part.set}` });
+  }
 }
 
 const channelId = () => (process.env.CHANNEL_ID || '').trim();
@@ -143,7 +147,7 @@ async function adminStoreButton(action, arg, { call, store, send }) {
       ...back.inline_keyboard,
     ] });
   }
-  if (action === 'skind') return ask({ step: 's_title', kind: arg }, 'Mahsulot nomini yuboring (32 belgigacha):');
+  if (action === 'skind') return ask({ step: 's_title', kind: arg }, '1-qadam / 4. Mahsulot nomini yozing (32 belgigacha):');
   if (action === 'spick') {
     const [kind, n] = String(arg).split('-');
     const name = KINDS[kind]?.items[n];
@@ -151,15 +155,49 @@ async function adminStoreButton(action, arg, { call, store, send }) {
     return ask({ step: 's_price', kind, n: Number(n), title: `${KINDS[kind].title}: ${name}`.slice(0, 32), desc: 'Picogram bezagi, doimiy' }, `${name}: narxi necha Stars? Bepul bo'lsa 0.`);
   }
   if (action === 'promo') return ask({ step: 'p_days' }, 'Kod necha kunlik Premium bersin? (1–36500)');
-  if (action === 'sdel' && arg) {
-    await items(store).doc(arg).delete();
-    return send('🗑 O\'chirildi', storeMenu);
+  if (['sview', 'sask', 'sdel', 'sprice', 'sname', 'smore', 'sundo'].includes(action) && arg) {
+    const item = await getItem(store, arg);
+    if (!item) return send('Bu mahsulot allaqachon o\'chirilgan.', storeMenu);
+    const toItem = [button('⬅️ Orqaga', `a:sview:${arg}`)];
+    const view = (it) => {
+      const deco = !!KINDS[it.kind];
+      const inside = deco ? 'Ilova bezagi' : `${(it.message ? 1 : 0) + (it.set && !it.message ? 1 : 0) + (it.extra?.length || 0)} ta narsa`;
+      return send(`📦 ${it.title}\n\n💰 Narxi: ${it.stars ? it.stars + ' ⭐' : 'bepul'}\n📥 Xaridor oladi: ${inside}\n📝 ${it.desc || '-'}`, { inline_keyboard: [
+        ...(deco ? [] : [[button('➕ Ichiga yana narsa qo\'shish', `a:smore:${arg}`)]]),
+        ...(it.extra?.length ? [[button('➖ Oxirgi qo\'shilganini olib tashlash', `a:sundo:${arg}`)]] : []),
+        [button('💰 Narx', `a:sprice:${arg}`), button('✏️ Nom', `a:sname:${arg}`)],
+        [button('🗑 Mahsulotni o\'chirish', `a:sask:${arg}`)],
+        [button('⬅️ Mahsulotlar ro\'yxati', 'a:sitems')],
+      ] });
+    };
+    if (action === 'sview') return view(item);
+    if (action === 'sundo') {
+      const next = { ...item, extra: (item.extra || []).slice(0, -1) };
+      await items(store).doc(arg).set(next);
+      return view(next);
+    }
+    if (action === 'smore') {
+      if (KINDS[item.kind]) return view(item);
+      await stateRef(store).set({ step: 's_more', id: arg });
+      return send(`"${item.title}" ichiga qo'shiladigan fayl, rasm, GIF, stiker yoki matnni yuboring.\nBir nechtasini ketma-ket yuborishingiz mumkin.`, { inline_keyboard: [[button('✅ Tayyor', `a:sview:${arg}`)]] });
+    }
+    if (action === 'sask') {
+      return send(`"${item.title}" o'chirilsinmi? Qaytarib bo'lmaydi.`, { inline_keyboard: [
+        [button('❌ Yo\'q, qolsin', `a:sview:${arg}`)], [button('🗑 Ha, o\'chirilsin', `a:sdel:${arg}`)],
+      ] });
+    }
+    if (action === 'sdel') {
+      await items(store).doc(arg).delete();
+      return send(`🗑 "${item.title}" o'chirildi`, storeMenu);
+    }
+    await stateRef(store).set({ step: action === 'sprice' ? 's_newprice' : 's_newname', id: arg });
+    return send(action === 'sprice' ? 'Yangi narxni raqam bilan yozing (bepul bo\'lsa 0):' : 'Yangi nomni yozing (32 belgigacha):', { inline_keyboard: [toItem] });
   }
   if (action === 'sitems') {
     const list = await listItems(store);
-    return send(list.length ? 'O\'chirish uchun bosing:' : 'Mahsulot yo\'q.', { inline_keyboard: [
-      ...list.map((i) => [button(`🗑 ${i.title} · ${i.stars ? i.stars + ' ⭐' : 'bepul'}`, `a:sdel:${i.id}`)]),
-      ...back.inline_keyboard,
+    return send(list.length ? 'Mahsulotni tanlang. Bosilganda o\'chmaydi, avval ma\'lumoti ochiladi.' : 'Hali mahsulot yo\'q.', { inline_keyboard: [
+      ...list.map((i) => [button(`${i.title} · ${i.stars ? i.stars + ' ⭐' : 'bepul'}`, `a:sview:${i.id}`)]),
+      [button('➕ Yangi mahsulot', 'a:sadd')], [button('⬅️ Bosh menyu', 'a:menu')],
     ] });
   }
   if (action === 'codes') {
@@ -172,13 +210,44 @@ async function adminStoreMessage(message, state, { call, store, send }) {
   const text = (message.text || '').trim();
   const next = async (data, prompt) => { await stateRef(store).set(data); return send(prompt, back); };
   const number = (max) => (/^\d{1,6}$/.test(text) && Number(text) <= max ? Number(text) : -1);
+  if (state.step === 's_more') {
+    let from = message.chat.id;
+    let messageId = message.message_id;
+    if (channelId()) {
+      const copy = await call('copyMessage', { chat_id: channelId(), from_chat_id: from, message_id: messageId });
+      from = Number(channelId());
+      messageId = copy.message_id;
+    }
+    const set = message.sticker?.set_name;
+    const part = { from, message: messageId, ...(set ? { set } : {}) };
+    const ref = items(store).doc(state.id);
+    // albomdagi fayllar bir vaqtda keladi: bir-birini o'chirib yubormasin
+    const count = await store.runTransaction(async (tx) => {
+      const item = (await tx.get(ref)).data();
+      if (!item) return 0;
+      const extra = [...(item.extra || []), part];
+      tx.set(ref, { ...item, extra });
+      return extra.length;
+    });
+    if (!count) return send('Mahsulot topilmadi.', storeMenu);
+    return send(`✅ Qo'shildi (qo'shimcha: ${count} ta). Yana yuboring yoki Tayyor bosing.`, { inline_keyboard: [[button('✅ Tayyor', `a:sview:${state.id}`)]] });
+  }
+  if (state.step === 's_newprice' || state.step === 's_newname') {
+    const item = await getItem(store, state.id);
+    if (!item) return send('Mahsulot topilmadi.', storeMenu);
+    const price = state.step === 's_newprice';
+    if (price ? number(MAX_STARS) < 0 : !text || text.length > 32) return send(price ? `0 dan ${MAX_STARS} gacha son yozing.` : '1–32 belgili nom yozing.', back);
+    await items(store).doc(state.id).set({ ...item, ...(price ? { stars: Number(text) } : { title: text }) });
+    await stateRef(store).set({});
+    return send('✅ Saqlandi', { inline_keyboard: [[button('Mahsulotni ko\'rish', `a:sview:${state.id}`)], ...back.inline_keyboard] });
+  }
   if (state.step === 's_title') {
     if (!text || text.length > 32) return send('1–32 belgili nom yuboring.', back);
-    return next({ ...state, step: 's_desc', title: text }, 'Qisqa tavsif yuboring (255 belgigacha):');
+    return next({ ...state, step: 's_desc', title: text }, '2-qadam / 4. Qisqa tavsif yozing:');
   }
   if (state.step === 's_desc') {
     if (!text || text.length > 255) return send('1–255 belgili tavsif yuboring.', back);
-    return next({ ...state, step: 's_price', desc: text }, 'Narxi necha Stars? Bepul bo\'lsa 0 yuboring.');
+    return next({ ...state, step: 's_price', desc: text }, '3-qadam / 4. Narxi necha Stars? Bepul bo\'lsa 0.');
   }
   if (state.step === 's_price') {
     const stars = number(MAX_STARS);
@@ -195,7 +264,7 @@ async function adminStoreMessage(message, state, { call, store, send }) {
       await stateRef(store).set({});
       return send(`✅ "${item.title}" Store'ga chiqdi`, storeMenu);
     }
-    return next({ ...state, step: 's_content', stars }, 'Endi xaridorga beriladigan narsani yuboring: matn, havola, rasm yoki fayl.\n(Bu xabarni keyin chatdan o\'chirmang.)');
+    return next({ ...state, step: 's_content', stars }, '4-qadam / 4. Xaridorga beriladigan narsani yuboring: matn, havola, rasm yoki fayl.\n(Bu xabarni keyin chatdan o\'chirmang.)');
   }
   if (state.step === 's_content') {
     const { title, desc, stars } = state;
@@ -211,9 +280,12 @@ async function adminStoreMessage(message, state, { call, store, send }) {
       messageId = copy.message_id;
     }
     const type = typeOf(message);
-    await items(store).doc(newId()).set({ title, desc, stars, ...(type ? extra(type, message) : {}), from, message: messageId, at: Date.now() });
+    const id = newId();
+    await items(store).doc(id).set({ title, desc, stars, ...(type ? extra(type, message) : {}), from, message: messageId, at: Date.now() });
     await stateRef(store).set({});
-    return send(`✅ "${title}" Store'ga chiqdi`, storeMenu);
+    return send(`✅ \"${title}\" do'konga chiqdi`, { inline_keyboard: [
+      [button('➕ Ichiga yana narsa qo\'shish', `a:smore:${id}`)], [button('📦 Mahsulotni ko\'rish', `a:sview:${id}`)], ...back.inline_keyboard,
+    ] });
   }
   if (state.step === 'p_days') {
     const days = number(FOREVER_DAYS);

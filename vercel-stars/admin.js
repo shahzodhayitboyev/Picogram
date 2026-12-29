@@ -10,12 +10,18 @@ const PICK = '👤 Kontaktdan tanlash';
 
 const button = (text, callback_data) => ({ text, callback_data });
 const menu = { inline_keyboard: [
+  [button('🛍 Do\'kon mahsulotlari', 'a:store')],
+  [button('⭐ Premium va kodlar', 'a:prem')],
   [button('📊 Statistika', 'a:stats')],
-  [button('⭐ Premium berish', 'a:give'), button('🚫 Olib qo\'yish', 'a:take')],
-  [button('💰 Narxlar', 'a:prices'), button('⏳ So\'rovlar', 'a:pending')],
-  [button('📋 Premium ro\'yxati', 'a:list'), button('🔎 Tekshirish', 'a:check')],
-  [button('✔️ Tasdiqlangan belgi', 'a:verify'), button('🛍 Store', 'a:store')],
-  [button('🌐 Veb panel', 'a:web')],
+  [button('🌐 Qulay veb panel', 'a:web')],
+] };
+const premiumMenu = { inline_keyboard: [
+  [button('🎁 Premium berish', 'a:give'), button('🚫 Olib qo\'yish', 'a:take')],
+  [button('⏳ So\'rovlar', 'a:pending'), button('📋 Premium egalari', 'a:list')],
+  [button('🎟 Promo kod yaratish', 'a:promo'), button('🧾 Kodlar', 'a:codes')],
+  [button('💰 Narxlar', 'a:prices'), button('🔎 Tekshirish', 'a:check')],
+  [button('✔️ Tasdiqlangan belgi', 'a:verify')],
+  [button('⬅️ Bosh menyu', 'a:menu')],
 ] };
 const back = { inline_keyboard: [[button('⬅️ Menyu', 'a:menu')]] };
 const picker = {
@@ -88,7 +94,7 @@ function priceMenu(prices) {
 
 function durations(userId) {
   return { inline_keyboard: [
-    Object.keys(PLANS).map((p) => button(PLANS[p].title, `a:g:${userId}:${PLANS[p].days}`)),
+    Object.keys(PLANS).filter((p) => !PLANS[p].gift).map((p) => button(PLANS[p].title, `a:g:${userId}:${PLANS[p].days}`)),
     [button('♾ Cheksiz', `a:g:${userId}:${FOREVER_DAYS}`), button('✏️ Boshqa muddat', `a:days:${userId}`)],
     [button('⬅️ Menyu', 'a:menu')],
   ] };
@@ -126,12 +132,13 @@ async function adminButton(query, { call, store, keyboard }) {
   const send = (text, reply_markup = back) => call('sendMessage', { chat_id, text, reply_markup });
   const [, action, arg, extra] = query.data.split(':');
   await setState(store, {});
-  if (['store', 'skind', 'spick', 'sadd', 'sitems', 'sdel', 'promo', 'codes'].includes(action)) return adminStoreButton(action, arg, { call, store, send });
+  if (['store', 'skind', 'spick', 'sadd', 'sitems', 'sview', 'sask', 'sdel', 'sprice', 'sname', 'smore', 'sundo', 'promo', 'codes'].includes(action)) return adminStoreButton(action, arg, { call, store, send });
   if (action === 'web') {
     const host = process.env.VERCEL_PROJECT_PRODUCTION_URL;
     return send(host ? `Admin panel (1 soat amal qiladi, hech kimga bermang):\nhttps://${host}/admin.html#${sign()}` : 'Vercel manzili topilmadi.');
   }
   if (action === 'menu') return send('🛠 Picogram admin paneli', menu);
+  if (action === 'prem') return send('⭐ Premium va promo kodlar', premiumMenu);
   if (action === 'stats') return send(await stats(store), { inline_keyboard: [[button('🔄 Yangilash', 'a:stats')], ...back.inline_keyboard] });
   if (action === 'list') return send(await premiumList(store));
   if (action === 'prices') return send('💰 Stars narxlari. O\'zgartirish uchun tarifni bosing:', priceMenu(await getPrices(store)));

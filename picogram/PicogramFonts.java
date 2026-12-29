@@ -14,7 +14,7 @@ public class PicogramFonts {
         if (selected < 0) {
             Context context = ApplicationLoader.applicationContext;
             if (context == null) return 0;
-            selected = context.getSharedPreferences("picogram_font", Context.MODE_PRIVATE).getInt("font", 1);
+            selected = context.getSharedPreferences("picogram_font", Context.MODE_PRIVATE).getInt("font", 0);
         }
         return selected;
     }

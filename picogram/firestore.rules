@@ -33,6 +33,10 @@ service cloud.firestore {
       allow create, update: if stamp(id);
     }
     // tasdiqlangan belgisini faqat admin bot beradi
+    // Mini App'da tanlangan belgi: server yozadi, ilova o'qiydi
+    match /web_prefs/{userId} {
+      allow get: if request.auth != null;
+    }
     match /badges/{userId} {
       allow get: if request.auth != null;
     }
@@ -48,7 +52,7 @@ service cloud.firestore {
       function valid() {
         return request.auth != null
           && userId.matches('[0-9]+')
-          && request.resource.data.keys().hasOnly(['uid', 'color', 'badge', 'effect', 'ring', 't'])
+          && request.resource.data.keys().hasOnly(['uid', 'color', 'badge', 'effect', 'ring', 'tag', 'nofounder', 'nobadge', 't'])
           && request.resource.data.uid == request.auth.uid
           && request.resource.data.color is int
           && request.resource.data.color >= 0 && request.resource.data.color <= 26
@@ -64,6 +68,14 @@ service cloud.firestore {
                 && has('badge', request.resource.data.get('badge', 0))
                 && has('effect', request.resource.data.get('effect', 0))
                 && has('ring', request.resource.data.get('ring', 0))))
+          && request.resource.data.get('nofounder', false) is bool
+          && request.resource.data.get('nobadge', false) is bool
+          // shaxsiy yozuv: faqat Premium, 10 belgigacha
+          && request.resource.data.get('tag', '') is string
+          && request.resource.data.get('tag', '').size() <= 10
+          && !request.resource.data.get('tag', '').lower().matches('.*(admin|picogram|telegram|support|official).*')
+          && (request.resource.data.get('tag', '') == ''
+              || get(/databases/$(database)/documents/premium_public/$(userId)).data.until > request.time)
           && request.resource.data.t == request.time;
       }
       allow get: if request.auth != null;

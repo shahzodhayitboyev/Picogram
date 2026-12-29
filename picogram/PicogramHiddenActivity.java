@@ -18,6 +18,8 @@ import androidx.core.content.ContextCompat;
 import androidx.fragment.app.FragmentActivity;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ContactsController;
+import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.HiddenChats;
 import org.telegram.messenger.MessagesController;
@@ -34,7 +36,42 @@ import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.LayoutHelper;
 
 /** Yashirin chatlar: PIN, ro'yxat va tanlash to'liq ekranda. */
-public class PicogramHiddenActivity extends BaseFragment {
+public class PicogramHiddenActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
+
+    private LinearLayout items;
+    private String query = "";
+
+    @Override
+    public boolean onFragmentCreate() {
+        getNotificationCenter().addObserver(this, NotificationCenter.dialogsNeedReload);
+        return super.onFragmentCreate();
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        getNotificationCenter().removeObserver(this, NotificationCenter.dialogsNeedReload);
+        super.onFragmentDestroy();
+    }
+
+    /** Yangi chatlar yuklanganda ro'yxat to'ldiriladi. */
+    @Override
+    public void didReceivedNotification(int id, int account, Object... args) {
+        if (items != null && (mode == LIST || mode == PICK)) {
+            fill();
+            if (mode == PICK) loadMore();
+        }
+    }
+
+    /** Barcha chatlar (arxiv bilan) oxirigacha yuklanadi. */
+    private void loadMore() {
+        MessagesController controller = MessagesController.getInstance(currentAccount);
+        for (int folder = 0; folder < 2; folder++) {
+            boolean fromCache = !controller.isDialogsEndReached(folder);
+            if (fromCache || !controller.isServerDialogsEndReached(folder)) {
+                controller.loadDialogs(folder, -1, 100, fromCache);
+            }
+        }
+    }
 
     private static final int PIN = 0, NEW_PIN = 1, LIST = 2, PICK = 3;
     private static final int ADD = 1, CHANGE_PIN = 2;
@@ -103,6 +140,8 @@ public class PicogramHiddenActivity extends BaseFragment {
         first = null;
         root.removeAllViews();
         scroll = null;
+        items = null;
+        query = "";
         int buttons = mode == LIST ? View.VISIBLE : View.GONE;
         addButton.setVisibility(buttons);
         pinButton.setVisibility(buttons);
@@ -124,22 +163,21 @@ public class PicogramHiddenActivity extends BaseFragment {
         page.addView(dots, new LinearLayout.LayoutParams(-1, 0, 1));
 
         String[][] keys = {{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}, {"⌫", "0", "OK"}};
+        // kichik dumaloq tugmalar; past ekranlarda yana kichrayadi
+        int screen = (int) (AndroidUtilities.displaySize.y / AndroidUtilities.density);
+        int size = Math.max(44, Math.min(64, (screen - 280) / 4 - 14));
+        LinearLayout pad = new LinearLayout(context);
+        pad.setOrientation(LinearLayout.VERTICAL);
         for (String[] line : keys) {
             LinearLayout row = new LinearLayout(context);
             for (String key : line) {
-                TextView button = label(key, 28);
-                GradientDrawable back = new GradientDrawable();
-                back.setColor(Theme.getColor(Theme.key_windowBackgroundGray));
-                back.setCornerRadius(AndroidUtilities.dp(20));
-                button.setBackground(back);
-                if (key.equals("⌫")) button.setText(PicogramIcons.text(context, R.drawable.pgi_backspace, ""));
-                button.setOnClickListener(v -> press(key));
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
-                params.setMargins(AndroidUtilities.dp(6), AndroidUtilities.dp(6), AndroidUtilities.dp(6), AndroidUtilities.dp(6));
-                row.addView(button, params);
+                row.addView(padKey(context, key), LayoutHelper.createLinear(size, size, 0, 12, 7, 12, 7));
             }
-            page.addView(row, new LinearLayout.LayoutParams(-1, 0, 1));
+            pad.addView(row, new LinearLayout.LayoutParams(-2, -2));
         }
+        LinearLayout.LayoutParams padParams = new LinearLayout.LayoutParams(-2, -2);
+        padParams.gravity = Gravity.CENTER_HORIZONTAL;
+        page.addView(pad, padParams);
 
         if (mode == PIN && HiddenChats.canUseFingerprint()) {
             TextView forgot = label("PIN esdan chiqdimi?", 15);
@@ -148,6 +186,32 @@ public class PicogramHiddenActivity extends BaseFragment {
             forgot.setOnClickListener(v -> resetPin());
             page.addView(forgot, new LinearLayout.LayoutParams(-1, -2));
         }
+    }
+
+    /** Bitta dumaloq PIN tugmasi: raqamlar yumshoq fonda, OK gradientli, o'chirish fonsiz. */
+    private TextView padKey(Context context, String key) {
+        boolean ok = key.equals("OK"), erase = key.equals("⌫");
+        TextView button = label(key, ok ? 17 : 24);
+        GradientDrawable circle = ok
+                ? new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF2F61EB, 0xFF8E2DE2})
+                : new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        if (ok) button.setTextColor(0xFFFFFFFF);
+        else circle.setColor(erase ? 0x00000000 : Theme.getColor(Theme.key_windowBackgroundGray));
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(0xFFFFFFFF);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x402F61EB), circle, mask));
+        if (erase) {
+            button.setText(PicogramIcons.text(context, R.drawable.pgi_backspace, ""));
+            button.setContentDescription("O'chirish");
+        }
+        button.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            press(key);
+        });
+        return button;
     }
 
     /** Barmoq izi / yuz tasdiqlansa yangi PIN yaratiladi; yashirin chatlar saqlanib qoladi. */
@@ -226,28 +290,84 @@ public class PicogramHiddenActivity extends BaseFragment {
 
     private void showList() {
         Context context = root.getContext();
-        scroll = new ScrollView(context);
-        LinearLayout page = new LinearLayout(context);
-        page.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(page);
-        root.addView(scroll, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        LinearLayout column = new LinearLayout(context);
+        column.setOrientation(LinearLayout.VERTICAL);
+        root.addView(column, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
+        android.widget.EditText search = new android.widget.EditText(context);
+        search.setHint("Qidirish");
+        search.setSingleLine(true);
+        search.setTextSize(17);
+        search.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        search.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        GradientDrawable back = new GradientDrawable();
+        back.setColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        back.setCornerRadius(AndroidUtilities.dp(22));
+        search.setBackground(back);
+        search.setPadding(AndroidUtilities.dp(18), 0, AndroidUtilities.dp(18), 0);
+        column.addView(search, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44, 0, 12, 8, 12, 8));
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable e) {
+                query = e.toString().trim().toLowerCase();
+                fill();
+            }
+        });
+
+        scroll = new ScrollView(context);
+        items = new LinearLayout(context);
+        items.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(items);
+        column.addView(scroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f));
+        fill();
+        if (mode == PICK) loadMore();
+    }
+
+    private boolean matches(long id) {
+        if (query.isEmpty()) return true;
+        if (HiddenChats.title(currentAccount, id).toLowerCase().contains(query)) return true;
+        MessagesController controller = MessagesController.getInstance(currentAccount);
+        String username = null;
+        if (!DialogObject.isEncryptedDialog(id)) {
+            if (id > 0) {
+                TLRPC.User user = controller.getUser(id);
+                if (user != null) username = org.telegram.messenger.UserObject.getPublicUsername(user);
+            } else {
+                TLRPC.Chat chat = controller.getChat(-id);
+                if (chat != null) username = org.telegram.messenger.ChatObject.getPublicUsername(chat);
+            }
+        }
+        return username != null && ("@" + username).toLowerCase().contains(query);
+    }
+
+    private void fill() {
+        LinearLayout page = items;
+        page.removeAllViews();
         java.util.ArrayList<Long> added = HiddenChats.list(currentAccount);
         if (mode == LIST) {
             for (long id : added) {
-                chat(page, id, v -> openChat(id));
+                if (matches(id)) chat(page, id, v -> openChat(id));
             }
             if (added.isEmpty()) row(page, "Chat qo'shish uchun tepadagi + tugmasini bosing", null);
+            else if (page.getChildCount() == 0) row(page, "Hech narsa topilmadi", null);
             return;
         }
         row(page, "Qo'shilgan (" + added.size() + ")", null);
         for (long id : added) {
-            mark(chat(page, id, v -> toggle(id, false)), R.drawable.pgi_close, 0xFFE5484D);
+            if (matches(id)) mark(chat(page, id, v -> toggle(id, false)), R.drawable.pgi_close, 0xFFE5484D);
         }
         row(page, "Qo'shilmagan", null);
+        java.util.LinkedHashSet<Long> all = new java.util.LinkedHashSet<>();
         for (TLRPC.Dialog d : MessagesController.getInstance(currentAccount).getAllDialogs()) {
-            if (!(d instanceof TLRPC.TL_dialog) || HiddenChats.isHidden(currentAccount, d.id)) continue;
-            long id = d.id;
+            if (d instanceof TLRPC.TL_dialog) all.add(d.id);
+        }
+        // yozishma boshlanmagan kontaktlar ham
+        for (TLRPC.TL_contact contact : ContactsController.getInstance(currentAccount).contacts) {
+            all.add(contact.user_id);
+        }
+        for (long id : all) {
+            if (HiddenChats.isHidden(currentAccount, id) || !matches(id)) continue;
             mark(chat(page, id, v -> toggle(id, true)), R.drawable.pgi_plus, 0xFF2F61EB);
         }
     }
@@ -256,7 +376,7 @@ public class PicogramHiddenActivity extends BaseFragment {
     private void toggle(long id, boolean hide) {
         int y = scroll == null ? 0 : scroll.getScrollY();
         HiddenChats.set(currentAccount, id, hide);
-        show(PICK);
+        fill();
         ScrollView next = scroll;
         next.post(() -> next.scrollTo(0, y));
     }

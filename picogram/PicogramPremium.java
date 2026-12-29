@@ -15,9 +15,9 @@ import java.util.TimeZone;
 /** Picogram Premium: holat Firestore'da, Stars va admin ruxsati bot orqali. */
 public class PicogramPremium {
 
-    public static final String[] PLANS = {"d7", "d30", "d365"};
-    public static final String[] TITLES = {"7 kun", "30 kun", "365 kun"};
-    public static final int[] DAYS = {7, 30, 365};
+    public static final String[] PLANS = {"d7", "d30", "d90", "d90tg", "d180tg", "d365tg"};
+    public static final String[] TITLES = {"7 kunlik", "30 kunlik", "3 oylik", "3 oylik + Telegram Premium", "6 oylik + Telegram Premium", "12 oylik + Telegram Premium"};
+    public static final int[] DAYS = {7, 30, 90, 90, 180, 365};
     private static final long DAY = 24L * 60 * 60 * 1000;
     private static final long FOREVER = 4102444800000L; // 2100-yil
     private static final String OWNER = "@ADMIN_ID@";
@@ -60,6 +60,32 @@ public class PicogramPremium {
         toBot(account, "/start prem_" + plan, done);
     }
 
+    private static boolean trialShown;
+
+    /** Birinchi kirishda 7 kunlik bepul Premium taklifi. Xabar faqat foydalanuvchi bosganda ketadi. */
+    public static void offerTrial(android.app.Activity activity, int account) {
+        long userId = UserConfig.getInstance(account).getClientUserId();
+        String key = "trial_" + userId;
+        if (activity == null || userId == 0 || trialShown || !botEnabled() || prefs().getBoolean(key, false) || isActive(userId)) return;
+        trialShown = true;
+        new org.telegram.ui.ActionBar.AlertDialog.Builder(activity)
+                .setTitle("🎁 7 kun bepul Premium")
+                .setMessage("Picogram Premium 7 kunga sovg'a. Olish uchun botimizga sizning nomingizdan /start xabari yuboriladi.")
+                .setPositiveButton("Olish", (dialog, which) -> toBot(account, "/start trial", ok -> {
+                    if (!Boolean.TRUE.equals(ok)) {
+                        trialShown = false;
+                        return;
+                    }
+                    prefs().edit().putBoolean(key, true).apply();
+                    // bot yozib bo'lgach, holat qayta o'qiladi
+                    for (int delay : new int[]{3000, 10000}) {
+                        AndroidUtilities.runOnUIThread(() -> load(userId, state -> {}), delay);
+                    }
+                }))
+                .setNegativeButton("Keyinroq", null)
+                .show();
+    }
+
     private static void toBot(int account, String text, Utilities.Callback<Boolean> done) {
         botName(name -> {
             if (name == null || name.isEmpty()) done.run(false);
@@ -84,7 +110,7 @@ public class PicogramPremium {
             done.run(true);
         }));
     }
-    public static final int[] STARS = {50, 150, 1200}; // standart; admin botdan o'zgartiradi (settings/stars)
+    public static final int[] STARS = {50, 150, 400, 1400, 2200, 3700}; // standart; admin botdan o'zgartiradi (settings/stars)
 
     public static boolean starsEnabled() {
         return API.startsWith("https://");

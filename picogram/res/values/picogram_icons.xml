@@ -1,0 +1,11 @@
+<resources>
+    <string name="PicogramIcon1">Birlamchi</string>
+    <string name="PicogramIcon2">Binafsha</string>
+    <string name="PicogramIcon3">Yashil</string>
+    <string name="PicogramIcon4">Olov</string>
+    <string name="PicogramIcon5">Pushti</string>
+    <string name="PicogramIcon6">Moviy</string>
+    <string name="PicogramIcon7">Qora</string>
+    <string name="PicogramIcon8">Firuza</string>
+    <string name="PicogramIcon9">Oltin</string>
+</resources>

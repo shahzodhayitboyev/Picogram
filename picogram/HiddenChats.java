@@ -132,6 +132,21 @@ public class HiddenChats {
         }
     }
 
+    /** Ro'yxatdagi (chat, bot, kanal, xabar) yashirinlarini olib tashlaydi. */
+    public static void prune(int account, ArrayList<?> list) {
+        if (list == null || list.isEmpty() || hidden(account).isEmpty()) return;
+        list.removeIf(o -> {
+            long id = 0;
+            if (o instanceof TLRPC.User) id = ((TLRPC.User) o).id;
+            else if (o instanceof TLRPC.Chat) id = -((TLRPC.Chat) o).id;
+            else if (o instanceof TLRPC.EncryptedChat) id = DialogObject.makeEncryptedDialogId(((TLRPC.EncryptedChat) o).id);
+            else if (o instanceof MessageObject) id = ((MessageObject) o).getDialogId();
+            else if (o instanceof TLRPC.Dialog) id = ((TLRPC.Dialog) o).id;
+            else if (o instanceof TLRPC.TL_topPeer) id = DialogObject.getPeerDialogId(((TLRPC.TL_topPeer) o).peer);
+            return id != 0 && isHidden(account, id);
+        });
+    }
+
     private static String hash(String pin) {
         try {
             byte[] d = MessageDigest.getInstance("SHA-256").digest(("picogram:" + pin).getBytes("UTF-8"));

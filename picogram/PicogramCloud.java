@@ -75,6 +75,12 @@ public class PicogramCloud {
                     JSONObject f = fields("colors/" + userId);
                     int[] style = {number(f, "color"), number(f, "badge"), number(f, "effect"), number(f, "ring")};
                     styles.put(userId, style);
+                    JSONObject tag = f == null ? null : f.optJSONObject("tag");
+                    JSONObject hide = f == null ? null : f.optJSONObject("nofounder");
+                    prefs().edit().putBoolean("nf_" + userId, hide != null && hide.optBoolean("booleanValue")).apply();
+                    JSONObject off = f == null ? null : f.optJSONObject("nobadge");
+                    prefs().edit().putBoolean("nb_" + userId, off != null && off.optBoolean("booleanValue")).apply();
+                    prefs().edit().putString("tag_" + userId, tag == null ? "" : tag.optString("stringValue")).apply();
                     prefs().edit().putString("s_" + userId, style[0] + "," + style[1] + "," + style[2] + "," + style[3]).apply();
                     notifyChanged(view);
                 } catch (Exception e) {
@@ -91,6 +97,21 @@ public class PicogramCloud {
             for (int i = 0; i < 4; i++) value[i] = Integer.parseInt(saved[i]);
         }
         return value;
+    }
+
+    public static boolean founderHidden(long userId, View view) {
+        styleOf(userId, view); // yuklashni boshlaydi
+        return prefs().getBoolean("nf_" + userId, false);
+    }
+
+    public static boolean badgeVisible(long userId, View view) {
+        styleOf(userId, view);
+        return !prefs().getBoolean("nb_" + userId, false);
+    }
+
+    /** styleOf bilan birga yuklanadi. */
+    public static String tagOf(long userId) {
+        return prefs().getString("tag_" + userId, "");
     }
 
     private static void retrySoon(ConcurrentHashMap<Long, Long> times, long userId, View view) {
@@ -195,9 +216,36 @@ public class PicogramCloud {
         prefs().edit().remove("p_" + userId).apply();
     }
 
+    private static long webPulled;
+
+    /** Mini App'da o'zgartirilgan belgi tanlovini oladi (30 soniyada ko'pi bilan bir marta). */
+    public static void pullWeb(long userId) {
+        if (userId <= 0 || System.currentTimeMillis() - webPulled < 30_000) return;
+        webPulled = System.currentTimeMillis();
+        worker.execute(() -> {
+            try {
+                JSONObject f = fields("web_prefs/" + userId);
+                if (f == null) return;
+                long at = f.getJSONObject("at").optLong("integerValue");
+                if (at <= prefs().getLong("web_" + userId, 0)) return;
+                prefs().edit().putLong("web_" + userId, at).apply();
+                int badge = number(f, "badge");
+                boolean visible = f.getJSONObject("visible").optBoolean("booleanValue");
+                AndroidUtilities.runOnUIThread(() -> {
+                    PicogramColors.saveBadgeStyle(badge);
+                    PicogramColors.saveBadgeVisible(visible);
+                    if (changed != null) changed.run();
+                });
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        });
+    }
+
     /** Har ishga tushishda bir marta yozuvni yangilaydi (30 kunlik egalik muddati uzayadi). */
     public static synchronized void refreshOwn(long userId) {
-        if (userId > 0 && (PicogramColors.selected() > 0 || PicogramPremium.isActive(userId)) && refreshed.add(userId)) publish(userId);
+        pullWeb(userId);
+        if (userId > 0 && (PicogramColors.selected(userId) > 0 || PicogramColors.hadShared() || PicogramPremium.isActive(userId)) && refreshed.add(userId)) publish(userId);
     }
 
     public static void publish(long userId) {
@@ -207,13 +255,21 @@ public class PicogramCloud {
                 String bearer = token();
                 // Premiumsiz faqat oddiy ranglar yoziladi (qoidalar boshqasini rad etadi)
                 boolean vip = PicogramPremium.isActive(userId);
-                int color = PicogramColors.selected();
+                int color = PicogramColors.selected(userId);
                 JSONObject fields = new JSONObject()
                         .put("uid", new JSONObject().put("stringValue", prefs().getString("uid", "")))
                         .put("color", integer(!vip && color >= PicogramColors.FIRST_PREMIUM && !owns(userId, "color", color, null) ? 0 : color))
-                        .put("badge", integer(vip || owns(userId, "badge", PicogramColors.badgeStyle(), null) ? PicogramColors.badgeStyle() : 0))
-                        .put("effect", integer(vip || owns(userId, "effect", PicogramColors.effect(), null) ? PicogramColors.effect() : 0))
-                        .put("ring", integer(vip || owns(userId, "ring", PicogramColors.ring(), null) ? PicogramColors.ring() : 0));
+                        .put("badge", integer(vip || owns(userId, "badge", PicogramColors.badgeStyle(userId), null) ? PicogramColors.badgeStyle(userId) : 0))
+                        .put("effect", integer(vip || owns(userId, "effect", PicogramColors.effect(userId), null) ? PicogramColors.effect(userId) : 0))
+                        .put("ring", integer(vip || owns(userId, "ring", PicogramColors.ring(userId), null) ? PicogramColors.ring(userId) : 0));
+                String tag = PicogramColors.tag(userId);
+                if (PicogramPremium.isOwner(userId) && PicogramColors.founderHidden(userId)) {
+                    fields.put("nofounder", new JSONObject().put("booleanValue", true));
+                }
+                if (!PicogramColors.badgeVisible(userId)) {
+                    fields.put("nobadge", new JSONObject().put("booleanValue", true));
+                }
+                if (vip && !tag.isEmpty()) fields.put("tag", new JSONObject().put("stringValue", tag));
                 JSONObject write = new JSONObject()
                         .put("update", new JSONObject().put("name", DOCS + "/colors/" + userId).put("fields", fields))
                         .put("updateTransforms", new JSONArray().put(new JSONObject()

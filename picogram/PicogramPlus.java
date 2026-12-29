@@ -18,6 +18,53 @@ public class PicogramPlus {
         return ApplicationLoader.applicationContext.getSharedPreferences("picogram_plus", Context.MODE_PRIVATE);
     }
 
+    private static final java.util.WeakHashMap<android.view.View, Boolean> panels = new java.util.WeakHashMap<>();
+
+    /** Yozish maydonining o'ng chetidagi kichik tugmalar: tayyor javoblar va mikrofon. */
+    public static void panelButtons(org.telegram.ui.Components.ChatActivityEnterView enter, Runnable replies, Runnable mic, Runnable language) {
+        if (enter == null || panels.put(enter, true) != null) return;
+        int size = AndroidUtilities.dp(34);
+        android.widget.ImageView[] buttons = {
+                button(enter.getContext(), R.drawable.msg_edit, "Tayyor javoblar", replies),
+                button(enter.getContext(), R.drawable.input_mic, "Gapirib yozish", mic)};
+        buttons[1].setOnLongClickListener(v -> {
+            language.run();
+            return true;
+        });
+        enter.getViewTreeObserver().addOnPreDrawListener(() -> {
+            android.widget.EditText field = enter.getEditField();
+            if (field == null || !(field.getParent() instanceof android.widget.FrameLayout)) return true;
+            android.widget.FrameLayout parent = (android.widget.FrameLayout) field.getParent();
+            if (field.getPaddingRight() < size * 2) {
+                field.setPadding(field.getPaddingLeft(), field.getPaddingTop(), size * 2, field.getPaddingBottom());
+            }
+            for (int i = 0; i < buttons.length; i++) {
+                android.widget.ImageView button = buttons[i];
+                if (button.getParent() != parent) {
+                    if (button.getParent() != null) ((android.view.ViewGroup) button.getParent()).removeView(button);
+                    parent.addView(button, new android.widget.FrameLayout.LayoutParams(size, size));
+                }
+                button.setX(field.getX() + field.getWidth() - size * (buttons.length - i));
+                button.setY(field.getY() + field.getHeight() - size - AndroidUtilities.dp(5));
+                button.setAlpha(field.getAlpha());
+                button.setVisibility(field.getVisibility());
+            }
+            return true;
+        });
+    }
+
+    private static android.widget.ImageView button(Context context, int icon, String description, Runnable click) {
+        android.widget.ImageView button = new android.widget.ImageView(context);
+        button.setImageResource(icon);
+        button.setColorFilter(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_chat_messagePanelIcons));
+        button.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        int pad = AndroidUtilities.dp(7);
+        button.setPadding(pad, pad, pad, pad);
+        button.setContentDescription(description);
+        button.setOnClickListener(v -> click.run());
+        return button;
+    }
+
     public static boolean premium() {
         return PicogramPremium.isActive(UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId());
     }

@@ -74,8 +74,47 @@ public class PicogramColors {
         return UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
     }
 
+    /** Har bir akkauntning sozlamasi alohida: kalit oxirida foydalanuvchi ID. */
+    private static String key(String name, long userId) {
+        migrate();
+        return name + "_" + userId;
+    }
+
+    /** Eski umumiy tanlov faqat hozir ochiq akkauntga o'tadi. */
+    private static synchronized void migrate() {
+        SharedPreferences p = prefs();
+        long id = me();
+        if (id <= 0 || p.getBoolean("per_account", false)) return;
+        SharedPreferences.Editor e = p.edit();
+        boolean old = false;
+        for (String name : new String[]{"color", "ring", "effect", "badge"}) {
+            if (p.contains(name)) {
+                e.putInt(name + "_" + id, p.getInt(name, 0)).remove(name);
+                old = true;
+            }
+        }
+        for (String name : new String[]{"option0", "option1"}) {
+            if (p.contains(name)) {
+                e.putBoolean(name + "_" + id, p.getBoolean(name, true)).remove(name);
+                old = true;
+            }
+        }
+        e.putBoolean("per_account", true).putBoolean("had_shared", old).apply();
+    }
+
+    /** Ilgari umumiy sozlama bo'lgan: boshqa akkauntning serverdagi nusxasi ham yangilanishi kerak. */
+    static boolean hadShared() {
+        migrate();
+        return prefs().getBoolean("had_shared", false);
+    }
+
     public static int selected() {
-        return prefs().getInt("color", 0);
+        return selected(me());
+    }
+
+    public static int selected(long userId) {
+        String k = key("color", userId);
+        return prefs().getInt(k, 0);
     }
 
     public static void save(int value) {
@@ -83,7 +122,12 @@ public class PicogramColors {
     }
 
     public static int ring() {
-        return prefs().getInt("ring", 0);
+        return ring(me());
+    }
+
+    public static int ring(long userId) {
+        String k = key("ring", userId);
+        return prefs().getInt(k, 0);
     }
 
     public static void saveRing(int value) {
@@ -91,8 +135,13 @@ public class PicogramColors {
     }
 
     public static int effect() {
+        return effect(me());
+    }
+
+    public static int effect(long userId) {
+        String k = key("effect", userId);
         // eski "Yulduzchalar" tanlovi saqlanib qoladi
-        return prefs().getInt("effect", prefs().getBoolean("option1", true) ? 1 : 0);
+        return prefs().getInt(k, prefs().getBoolean(key("option1", userId), true) ? 1 : 0);
     }
 
     public static void saveEffect(int value) {
@@ -100,24 +149,79 @@ public class PicogramColors {
     }
 
     public static int badgeStyle() {
-        return prefs().getInt("badge", 0);
+        return badgeStyle(me());
+    }
+
+    public static int badgeStyle(long userId) {
+        String k = key("badge", userId);
+        return prefs().getInt(k, 0);
     }
 
     public static void saveBadgeStyle(int value) {
         put("badge", value);
     }
 
-    private static void put(String key, int value) {
-        prefs().edit().putInt(key, value).apply();
-        PicogramCloud.publish(me());
+    public static boolean founderHidden(long userId) {
+        String k = key("nofounder", userId);
+        return prefs().getBoolean(k, false);
+    }
+
+    public static void saveFounderHidden(boolean hidden) {
+        long id = me();
+        String k = key("nofounder", id);
+        prefs().edit().putBoolean(k, hidden).apply();
+        PicogramCloud.publish(id);
+    }
+
+    /** isBadgeVisible: tanlov ("badge") saqlanadi, faqat ko'rinishi o'chadi. */
+    public static boolean badgeVisible(long userId) {
+        String k = key("nobadge", userId);
+        return !prefs().getBoolean(k, false);
+    }
+
+    public static void saveBadgeVisible(boolean visible) {
+        long id = me();
+        String k = key("nobadge", id);
+        prefs().edit().putBoolean(k, !visible).apply();
+        PicogramCloud.publish(id);
+    }
+
+    public static String tag(long userId) {
+        String k = key("tag", userId);
+        return prefs().getString(k, "");
+    }
+
+    public static void saveTag(String value) {
+        long id = me();
+        String k = key("tag", id);
+        prefs().edit().putString(k, value).apply();
+        PicogramCloud.publish(id);
+    }
+
+    /** Rasmiy hisobga o'xshatib bo'lmaydi. */
+    public static boolean tagAllowed(String value) {
+        return value.length() <= 10 && !value.toLowerCase(java.util.Locale.ROOT).matches(".*(admin|picogram|telegram|support|official).*");
+    }
+
+    private static void put(String name, int value) {
+        long id = me();
+        String k = key(name, id);
+        prefs().edit().putInt(k, value).apply();
+        PicogramCloud.publish(id);
     }
 
     public static boolean option(int i) {
-        return prefs().getBoolean("option" + i, true);
+        return option(i, me());
+    }
+
+    private static boolean option(int i, long userId) {
+        String k = key("option" + i, userId);
+        return prefs().getBoolean(k, true);
     }
 
     public static void toggle(int i) {
-        prefs().edit().putBoolean("option" + i, !option(i)).apply();
+        boolean value = !option(i);
+        prefs().edit().putBoolean(key("option" + i, me()), value).apply();
     }
 
     private static int[] colors(int i) {
@@ -315,13 +419,13 @@ public class PicogramColors {
         if (opacity <= 0f || userId <= 0) return;
         boolean own = userId == UserConfig.getInstance(account).getClientUserId();
         int[] style = own ? null : PicogramCloud.styleOf(userId, view);
-        int index = own ? selected() : style[0];
+        int index = own ? selected(userId) : style[0];
         boolean vip = own || PicogramPremium.isOwner(userId) ? PicogramPremium.isActive(userId) : PicogramCloud.premiumUntil(userId, view) > System.currentTimeMillis();
         if (index >= FIRST_PREMIUM && !vip && !org.telegram.messenger.PicogramCloud.owns(userId, "color", index, view)) index = 0;
-        int effect = own ? effect() : style[2];
+        int effect = own ? effect(userId) : style[2];
         if (!vip && !org.telegram.messenger.PicogramCloud.owns(userId, "effect", effect, view)) effect = 0;
         if (colors(index) == null && effect == 0) return;
-        boolean live = (vip || effect > 0) && !lowPerformance() && (!own || option(0));
+        boolean live = (vip || effect > 0) && !lowPerformance() && (!own || option(0, userId));
         if (opacity < 1f) canvas.saveLayerAlpha(0, 0, width, height, (int) (255 * opacity));
         else canvas.save();
         paintBackground(canvas, width, height, index, live, effect, view);
@@ -335,7 +439,7 @@ public class PicogramColors {
         long me = me();
         PicogramCloud.refreshOwn(me);
         header.setBackground(null);
-        avatar.setForeground(ringFor(PicogramPremium.isActive(me) || org.telegram.messenger.PicogramCloud.owns(me, "ring", ring(), avatar), selected(), ring()));
+        avatar.setForeground(ringFor(PicogramPremium.isActive(me) || org.telegram.messenger.PicogramCloud.owns(me, "ring", ring(me), avatar), selected(me), ring(me)));
     }
 
     /** Profil sahifasidagi avatar halqasi. */
@@ -344,12 +448,12 @@ public class PicogramColors {
         boolean own = userId == UserConfig.getInstance(account).getClientUserId();
         int[] style = own ? null : PicogramCloud.styleOf(userId, avatar);
         boolean vip = own || PicogramPremium.isOwner(userId) ? PicogramPremium.isActive(userId) : PicogramCloud.premiumUntil(userId, avatar) > System.currentTimeMillis();
-        vip = vip || org.telegram.messenger.PicogramCloud.owns(userId, "ring", own ? ring() : style[3], avatar);
-        Drawable ring = ringFor(vip, own ? selected() : style[0], own ? ring() : style[3]);
+        vip = vip || org.telegram.messenger.PicogramCloud.owns(userId, "ring", own ? ring(userId) : style[3], avatar);
+        Drawable ring = ringFor(vip, own ? selected(userId) : style[0], own ? ring(userId) : style[3]);
         if (ring == null) return;
         ring.setBounds(0, 0, avatar.getWidth(), avatar.getHeight());
         ring.draw(canvas);
-        if (vip && !lowPerformance() && isAnimated(own ? ring() : style[3])) avatar.postInvalidateOnAnimation();
+        if (vip && !lowPerformance() && isAnimated(own ? ring(userId) : style[3])) avatar.postInvalidateOnAnimation();
     }
 
     private static boolean isAnimated(int style) {

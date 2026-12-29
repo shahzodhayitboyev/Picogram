@@ -44,3 +44,34 @@ test('faqat admin ID qurilmani admin qila oladi', async () => {
   await send(111111);
   assert.strictEqual(saved.length, 1);
 });
+
+test('7 kunlik sovg\'a faqat bir marta beriladi', async () => {
+  const db = fakeStore();
+  const store = () => ({ ...db, collection: (c) => ({ doc: (id) => Object.assign(new String(`${c}/${id}`), { set: async () => {} }) }),
+    runTransaction: (fn) => db.runTransaction((tx) => fn({ get: (r) => tx.get(String(r)), set: (r, v) => tx.set(String(r), v) })) });
+  const send = () => handleUpdate({ message: { text: '/start trial', from: { id: 123456 }, chat: { id: 123456, type: 'private' } } }, { store, call: async () => {} });
+  await send();
+  const first = db.docs.get('premium_public/123456').until.toMillis();
+  await send();
+  assert.strictEqual(db.docs.get('premium_public/123456').until.toMillis(), first);
+  assert.ok(first > Date.now() + 6 * 86400000);
+});
+
+test('Telegram Premium sovg\'asi: rad etilsa Stars qaytariladi va kunlar olinadi', async () => {
+  const db = fakeStore();
+  const store = () => ({ ...db, collection: (c) => ({ doc: (id) => Object.assign(new String(`${c}/${id}`), { set: async () => {} }) }),
+    runTransaction: (fn) => db.runTransaction((tx) => fn({ get: (r) => tx.get(String(r)), set: (r, v) => tx.set(String(r), v) })) });
+  const calls = [];
+  const call = async (method) => {
+    calls.push(method);
+    if (method === 'giftPremiumSubscription') throw new Error('giftPremiumSubscription: BALANCE_TOO_LOW');
+  };
+  const pay = () => handleUpdate({ message: { from: { id: 123456 }, chat: { id: 123456, type: 'private' },
+    successful_payment: { invoice_payload: 'd90tg:123456', telegram_payment_charge_id: 'c1', total_amount: 1400 } } }, { store, call });
+  await pay();
+  assert.ok(calls.includes('refundStarPayment'));
+  assert.ok(db.docs.get('premium_public/123456').until.toMillis() < Date.now() + 86400000);
+  const before = calls.filter((m) => m === 'giftPremiumSubscription').length;
+  await pay(); // webhook takrori
+  assert.strictEqual(calls.filter((m) => m === 'giftPremiumSubscription').length, before);
+});

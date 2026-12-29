@@ -58,7 +58,9 @@ public class PicogramTools {
                 "Shrift: " + PicogramFonts.NAMES[PicogramFonts.selected()],
                 "Profil rangi: " + PicogramColors.NAMES[PicogramColors.selected()],
                 "Yashirin chat qo'ng'iroq bildirishnomasi: " + (HiddenChats.callsMuted() ? "o'chiq" : "yoqilgan"),
-                "Yashirin chat istoriya bildirishnomasi: " + (HiddenChats.storiesMuted() ? "o'chiq" : "yoqilgan")
+                "Yashirin chat istoriya bildirishnomasi: " + (HiddenChats.storiesMuted() ? "o'chiq" : "yoqilgan"),
+                "Ovozni matnga o'girish tili: " + org.picogram.messenger.GoogleVoiceTranscriber.language(),
+                "Ovoz modeli: " + org.picogram.messenger.WhisperModels.currentName()
         };
         AlertDialog.Builder b = new AlertDialog.Builder(activity);
         b.setTitle("Picogram funksiyalari");
@@ -95,6 +97,18 @@ public class PicogramTools {
                 chooseColor(fragment);
             } else if (which == 7) {
                 toggleHidden(fragment, HiddenChats.callsMuted(), HiddenChats::setCallsMuted);
+            } else if (which == 9) {
+                if (org.picogram.messenger.PicogramGate.premium()) {
+                    org.picogram.messenger.GoogleVoiceTranscriber.pickLanguage(fragment, null);
+                } else {
+                    org.picogram.messenger.PicogramGate.openPremium();
+                }
+            } else if (which == 10) {
+                if (org.picogram.messenger.PicogramGate.premium()) {
+                    org.picogram.messenger.WhisperModels.change();
+                } else {
+                    org.picogram.messenger.PicogramGate.openPremium();
+                }
             } else if (which == 8) {
                 toggleHidden(fragment, HiddenChats.storiesMuted(), HiddenChats::setStoriesMuted);
             } else {
@@ -103,6 +117,61 @@ public class PicogramTools {
             }
         }, 200));
         fragment.showDialog(b.create());
+    }
+
+    /** Telegram ID bo'yicha foydalanuvchini qurilma xotirasidan qidiradi. */
+    public static void searchById(BaseFragment fragment) {
+        Activity activity = fragment.getParentActivity();
+        if (activity == null) return;
+        android.widget.EditText input = new android.widget.EditText(activity);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("Masalan: 123456789");
+        input.setTextColor(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_dialogTextBlack));
+        input.setHintTextColor(org.telegram.ui.ActionBar.Theme.getColor(org.telegram.ui.ActionBar.Theme.key_dialogTextHint));
+        android.widget.FrameLayout box = new android.widget.FrameLayout(activity);
+        box.setPadding(AndroidUtilities.dp(24), 0, AndroidUtilities.dp(24), 0);
+        box.addView(input);
+        AlertDialog.Builder b = new AlertDialog.Builder(activity);
+        b.setTitle("ID bo'yicha qidirish");
+        b.setView(box);
+        b.setPositiveButton("Qidirish", (dialog, which) -> {
+            long id;
+            try {
+                id = Long.parseLong(input.getText().toString().trim());
+            } catch (NumberFormatException e) {
+                toast("ID faqat raqamlardan iborat bo'ladi");
+                return;
+            }
+            findUser(fragment, id);
+        });
+        b.setNegativeButton("Bekor qilish", null);
+        fragment.showDialog(b.create());
+    }
+
+    private static void findUser(BaseFragment fragment, long id) {
+        int account = fragment.getCurrentAccount();
+        if (MessagesController.getInstance(account).getUser(id) != null) {
+            openProfile(fragment, id);
+            return;
+        }
+        MessagesStorage storage = MessagesStorage.getInstance(account);
+        storage.getStorageQueue().postRunnable(() -> {
+            org.telegram.tgnet.TLRPC.User user = storage.getUser(id);
+            AndroidUtilities.runOnUIThread(() -> {
+                if (user == null) {
+                    toast("Topilmadi. Faqat kontaktlar, chatlar va guruhlarda uchragan odamlar topiladi");
+                    return;
+                }
+                MessagesController.getInstance(account).putUser(user, true);
+                openProfile(fragment, id);
+            });
+        });
+    }
+
+    private static void openProfile(BaseFragment fragment, long id) {
+        android.os.Bundle args = new android.os.Bundle();
+        args.putLong("user_id", id);
+        fragment.presentFragment(new org.telegram.ui.ProfileActivity(args));
     }
 
     private interface Setter {

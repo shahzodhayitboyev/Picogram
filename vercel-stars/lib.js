@@ -35,7 +35,7 @@ function keyboard(userId, plan, nonce) {
   const approve = (p, text) => ({ text, callback_data: `ok:${userId}:${p}:${nonce}` });
   return { inline_keyboard: [
     [approve(plan, `✅ Ruxsat berish (${PLANS[plan].title})`)],
-    Object.keys(PLANS).filter((p) => p !== plan).map((p) => approve(p, PLANS[p].title)),
+    Object.keys(PLANS).filter((p) => p !== plan && !PLANS[p].gift).map((p) => approve(p, PLANS[p].title)),
     [{ text: '❌ Rad etish', callback_data: `no:${userId}:${plan}:${nonce}` }],
   ] };
 }
@@ -74,7 +74,7 @@ async function requestPremium(message, plan, { call, store, now = Date.now() }) 
 async function decide(query, { call, store, now = Date.now() }) {
   const answer = (text) => quiet(call('answerCallbackQuery', { callback_query_id: query.id, text }));
   if (!adminId() || String(query.from?.id) !== adminId()) return answer('Ruxsat yo\'q');
-  const match = /^(ok|no):(\d{5,20}):(d7|d30|d365):(\d+)$/.exec(query.data || '');
+  const match = /^(ok|no):(\d{5,20}):(d7|d30|d90):(\d+)$/.exec(query.data || '');
   if (!match) return answer('Noto\'g\'ri tugma');
   const [, action, userId, plan, nonce] = match;
   const approved = action === 'ok';
@@ -102,6 +102,22 @@ async function decide(query, { call, store, now = Date.now() }) {
   await quiet(call('sendMessage', { chat_id: userId, text: approved ? `⭐ Picogram Premium yoqildi! Muddat: ${PLANS[plan].title}` : "❌ Admin Premium so'rovingizni rad etdi." }));
 }
 
+/** 7 kunlik sovg'a: har bir Telegram ID'ga bir marta (ID'ni Telegram tasdiqlaydi). */
+async function trial(message, { call, store, now = Date.now() }) {
+  const userId = String(message.from.id);
+  const used = store.collection('trials').doc(userId);
+  const premium = store.collection('premium_public').doc(userId);
+  const given = await store.runTransaction(async (tx) => {
+    if ((await tx.get(used)).exists) return false;
+    const current = (await tx.get(premium)).data()?.until?.toMillis() || 0;
+    tx.set(premium, { until: new Date(Math.max(now, current) + 7 * DAY) });
+    tx.set(used, { at: now });
+    return true;
+  });
+  const text = given ? '🎁 7 kunlik Picogram Premium yoqildi!' : "Bepul 7 kunlik Premium'dan allaqachon foydalangansiz.";
+  await quiet(call('sendMessage', { chat_id: message.chat.id, text }));
+}
+
 /** To'lovni bir marta hisobga oladi (Telegram webhookni qayta yuborishi mumkin). */
 async function grant(store, payment, now = Date.now()) {
   const order = parsePayload(payment.invoice_payload);
@@ -114,6 +130,47 @@ async function grant(store, payment, now = Date.now()) {
     tx.set(premium, { until: new Date(Math.max(now, current) + PLANS[order.plan].days * 86400000) });
     tx.set(receipt, { userId: order.userId, plan: order.plan, stars: payment.total_amount, at: new Date(now) });
     return true;
+  });
+}
+
+/** Sovg'ali tarif: Telegram Premium yuboriladi; Telegram rad etsa pul qaytariladi. */
+async function giftTelegram(payment, from, { call, store }) {
+  const order = parsePayload(payment.invoice_payload);
+  const gift = order && PLANS[order.plan].gift;
+  if (!gift || !from) return;
+  const userId = order.userId;
+  const receipt = store.collection('payments').doc(payment.telegram_payment_charge_id);
+  const note = (status) => quiet(receipt.set({ gift: status }, { merge: true }));
+  const say = (chat_id, text) => quiet(call('sendMessage', { chat_id, text }));
+  try {
+    await call('giftPremiumSubscription', { user_id: Number(userId), month_count: gift.months, star_count: gift.stars });
+    await note('sent');
+  } catch (e) {
+    console.error(e.message);
+    // API javobi bo'lmasa (tarmoq uzilishi) sovg'a ketgan bo'lishi mumkin: admin tekshiradi
+    if (e.message.startsWith('giftPremiumSubscription:')) {
+      try {
+        await call('refundStarPayment', { user_id: from.id, telegram_payment_charge_id: payment.telegram_payment_charge_id });
+        await givePremiumBack(store, userId, PLANS[order.plan].days);
+        await note('refunded');
+        await say(from.id, "❌ Telegram Premium yuborilmadi, Stars qaytarildi.");
+      } catch (refundError) {
+        console.error(refundError.message);
+        await note('failed');
+      }
+    } else {
+      await note('unknown');
+    }
+    if (adminId()) await say(adminId(), `⚠️ Telegram Premium sovg'asida xato\nID: ${userId}\nTo'lov: ${payment.telegram_payment_charge_id}\n${e.message}`);
+  }
+}
+
+/** Qaytarilgan to'lov bilan qo'shilgan kunlar olib tashlanadi. */
+function givePremiumBack(store, userId, days) {
+  const ref = store.collection('premium_public').doc(userId);
+  return store.runTransaction(async (tx) => {
+    const current = (await tx.get(ref)).data()?.until?.toMillis() || 0;
+    tx.set(ref, { until: new Date(Math.max(0, current - days * DAY)) });
   });
 }
 
@@ -145,8 +202,12 @@ async function handleUpdate(update, { call = tg, store = db } = {}) {
   if (message?.from?.username && message.chat?.type === 'private') {
     await quiet(Promise.resolve().then(() => store().collection('bot_users').doc(String(message.from.id)).set({ username: message.from.username.toLowerCase() })));
   }
+  if (message?.text === '/start trial' && message.from && message.chat?.type === 'private') {
+    await trial(message, { call, store: store() });
+    return;
+  }
   if (message?.chat?.type === 'private' && await storeMessage(message, { call, store })) return;
-  const wanted = /^\/start prem_(d7|d30|d365)$/.exec(message?.text || '');
+  const wanted = /^\/start prem_(d7|d30|d90)$/.exec(message?.text || '');
   // Telegram yuboruvchini tasdiqlaydi: faqat admin ID'si qurilmani admin qila oladi
   const claim = /^\/start adm_([A-Za-z0-9]{20,40})$/.exec(message?.text || '');
   if (claim && process.env.ADMIN_TELEGRAM_ID && String(message.from?.id) === process.env.ADMIN_TELEGRAM_ID.trim()) {
@@ -155,13 +216,14 @@ async function handleUpdate(update, { call = tg, store = db } = {}) {
   } else if (wanted && message.from) {
     await requestPremium(message, wanted[1], { call, store: store() });
   } else if (message?.successful_payment) {
-    await grant(store(), message.successful_payment);
+    const payment = message.successful_payment;
+    if (await grant(store(), payment)) await giftTelegram(payment, message.from, { call, store: store() });
   } else if (adminId() && message && String(message.from?.id) === adminId() && message.chat?.type === 'private') {
     await adminMessage(message, { call, store: store() });
   } else if (message?.text && /^\/(start|terms|paysupport)/.test(message.text)) {
     await call('sendMessage', {
       chat_id: message.chat.id,
-      text: 'Picogram Premium ilova ichidan Stars bilan sotib olinadi yoki admindan so\'raladi. Shartlar: obuna profil bezaklarini ochadi, Telegram Premium bermaydi. To\'lov bo\'yicha yordam yoki qaytarish: shu botga yozing.',
+      text: 'Picogram Premium ilova ichidan Stars bilan sotib olinadi yoki admindan so\'raladi. Shartlar: obuna Picogram imkoniyatlarini ochadi; Telegram Premium faqat "+ Telegram Premium" tariflarida beriladi. To\'lov bo\'yicha yordam yoki qaytarish: shu botga yozing.',
     });
   }
 }

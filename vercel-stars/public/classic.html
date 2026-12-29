@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Picogram Store</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f1fb;--card:#fff;--ink:#17132b;--muted:#69637f;--accent:#7b3ff2}
+@media (prefers-color-scheme:dark){:root{--bg:#100d1c;--card:#1c1830;--ink:#f3f0ff;--muted:#a39cbd}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:30rem;margin:auto;padding:1rem}
+header{background:linear-gradient(135deg,#2f61eb,#8e2de2);color:#fff;border-radius:24px;padding:1.75rem 1.25rem}
+h1{margin:0;font-size:1.9rem;line-height:1.15}header p{margin:.4rem 0 0}
+h2{font-size:1.1rem;margin:1.75rem 0 .75rem}
+.card{display:flex;gap:.75rem;align-items:center;justify-content:space-between;background:var(--card);border-radius:18px;padding:1rem;margin-bottom:.6rem}
+.card div{min-width:0;overflow-wrap:anywhere}.card small{display:block;color:var(--muted)}
+input,button,.go{font:inherit;border:0;border-radius:12px;padding:.7rem 1rem}
+input{width:100%;min-width:0;background:var(--card);color:var(--ink)}
+button,.go{background:var(--accent);color:#fff;font-weight:600;text-decoration:none;white-space:nowrap;cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;gap:.5rem}
+#note{min-height:1.5em;color:var(--muted)}#note a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Picogram Store</h1><p data-t="sub"></p></header>
+<p id="note" role="status" data-t="loading"></p>
+<h2 data-t="promo" data-icon="🎟 "></h2>
+<div class="row"><input id="code" data-ph="codeHint" autocomplete="off" maxlength="20"><button id="redeem" data-t="activate"></button></div>
+<h2 data-t="free" data-icon="🎁 "></h2><div id="free"></div>
+<h2 data-t="sale" data-icon="🛍 "></h2><div id="paid"></div>
+<h2>⭐ Premium</h2>
+<input id="id" inputmode="numeric" data-ph="idHint" autocomplete="off" style="margin-bottom:.6rem">
+<div id="plans"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const note = $('note');
+let bot = '';
+const TEXT = {
+  uz: { sub: 'Bepul narsalar, mahsulotlar va Premium', loading: 'Yuklanmoqda…', promo: 'Promo kod', codeHint: 'Kodni kiriting', activate: 'Faollashtirish', free: 'Bepul', sale: 'Sotuvda', idHint: 'Telegram ID raqamingiz', badCode: 'Promo kodni tekshiring.', wait: 'Bot hali yuklanmadi, biroz kuting.', noLink: 'Havola yaratilmadi. Qayta urinib ko‘ring.', get: 'Olish', empty: 'Hozircha hech narsa yo‘q.', days: '{} kun', pay: 'Stars yoki admin orqali', ask: 'So‘rash', fail: 'Store yuklanmadi. Sahifani yangilang.' },
+  ru: { sub: 'Бесплатное, товары и Premium', loading: 'Загрузка…', promo: 'Промокод', codeHint: 'Введите код', activate: 'Активировать', free: 'Бесплатно', sale: 'В продаже', idHint: 'Ваш Telegram ID', badCode: 'Проверьте промокод.', wait: 'Бот ещё не загрузился, подождите немного.', noLink: 'Не удалось создать ссылку. Попробуйте ещё раз.', get: 'Получить', empty: 'Пока ничего нет.', days: 'Дней: {}', pay: 'За Stars или через админа', ask: 'Запросить', fail: 'Store не загрузился. Обновите страницу.' },
+  en: { sub: 'Free items, products and Premium', loading: 'Loading…', promo: 'Promo code', codeHint: 'Enter your code', activate: 'Activate', free: 'Free', sale: 'For sale', idHint: 'Your Telegram ID', badCode: 'Check the promo code.', wait: 'The bot is still loading, please wait.', noLink: 'Couldn’t create the link. Please try again.', get: 'Get', empty: 'Nothing here yet.', days: '{} days', pay: 'With Stars or through the admin', ask: 'Request', fail: 'The Store didn’t load. Refresh the page.' },
+};
+// Tayyor bezaklar nomi ham tarjima qilinadi (admin o‘zi yozgan nomlar o‘zgarmaydi)
+const DECO = {
+  ru: { desc: 'Украшение Picogram, навсегда', badge: ['Значок', 'Корона,Алмаз,Молния,Сердце,Пламя,Полумесяц,Искра,Звезда', 1], ring: ['Кольцо', 'Золото,Радуга,Выключено,Неоновое вращение,Кольцо с перстнем,Пульсация,Огонь,Звёздная орбита,Алмазное,Северное сияние', 0], effect: ['Эффект', 'Звёзды,Снег,Пузыри,Искры,Сердца,Кометы,Конфетти', 1], color: ['Цвет', 'Рубин,Неон,Золотая ночь,Лёд,Галактика,Сакура,Лава,Морское дно,Киберпанк,Заря,Аврора,Королевский,Обсидиан,Изумрудный дворец,Розовое золото,Ночной океан', 11] },
+  en: { desc: 'Picogram decoration, permanent', badge: ['Badge', 'Crown,Diamond,Lightning,Heart,Flame,Crescent,Spark,Star', 1], ring: ['Ring', 'Gold,Rainbow,Off,Neon spin,Jewel spin,Pulse,Fire,Star orbit,Diamond,Northern lights', 0], effect: ['Effect', 'Stars,Snow,Bubbles,Sparks,Hearts,Comets,Confetti', 1], color: ['Color', 'Ruby,Neon,Golden night,Ice,Galaxy,Sakura,Lava,Deep sea,Cyberpunk,Twilight,Aurora,Royal,Obsidian,Emerald palace,Rose gold,Night ocean', 11] },
+};
+const params = new URLSearchParams(location.search);
+const wantedLang = (params.get('lang') || navigator.language || 'en').slice(0, 2).toLowerCase();
+const lang = TEXT[wantedLang] ? wantedLang : 'en';
+const T = TEXT[lang];
+document.documentElement.lang = lang;
+for (const e of document.querySelectorAll('[data-t]')) e.textContent = (e.dataset.icon || '') + T[e.dataset.t];
+for (const e of document.querySelectorAll('[data-ph]')) e.placeholder = T[e.dataset.ph];
+
+function localize(i) {
+  const d = DECO[lang]?.[i.kind];
+  if (!d) return i;
+  const name = d[1].split(',')[i.n - d[2]];
+  if (!name || i.desc !== 'Picogram bezagi, doimiy' || !i.title.startsWith(UZ_KIND[i.kind] + ':')) return i;
+  return { ...i, title: `${d[0]}: ${name}${i.kind === 'color' ? ' ⭐' : ''}`, desc: DECO[lang].desc };
+}
+const UZ_KIND = { badge: 'Belgi', ring: 'Halqa', effect: 'Effekt', color: 'Rang' };
+$('id').value = params.get('id') || '';
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function card(box, title, desc, ...actions) {
+  const c = el('div', '', 'card'), info = el('div');
+  info.append(el('b', title), el('small', desc));
+  const side = el('div', '', 'row');
+  side.append(...actions);
+  c.append(info, side);
+  box.append(c);
+}
+function link(text, start) {
+  const a = el('a', text, 'go');
+  a.href = `https://t.me/${bot}?start=${start}`;
+  return a;
+}
+async function json(url, options) {
+  const res = await fetch(url, options);
+  if (!res.ok) throw new Error();
+  return res.json();
+}
+
+$('redeem').onclick = () => {
+  const code = $('code').value.trim().toUpperCase();
+  if (!/^[A-Z0-9]{6,20}$/.test(code)) note.textContent = T.badCode;
+  else if (!bot) note.textContent = T.wait;
+  else location.href = `https://t.me/${bot}?start=promo_${code}`;
+  note.scrollIntoView({ block: 'nearest' });
+};
+
+async function buy(plan, button) {
+  const userId = $('id').value.trim();
+  if (!/^\d{5,20}$/.test(userId)) { $('id').focus(); return; }
+  button.disabled = true;
+  try {
+    const { url } = await json('/api/invoice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan, userId }) });
+    location.href = url;
+  } catch {
+    note.textContent = T.noLink;
+    note.scrollIntoView();
+  }
+  button.disabled = false;
+}
+
+json('/api/store').then(({ username, items }) => {
+  bot = username;
+  note.textContent = '';
+  for (const i of items.map(localize)) card($(i.stars ? 'paid' : 'free'), (i.kind === 'sticker' ? '🧩 ' : i.kind === 'gif' ? '🎞 ' : i.kind ? '✨ ' : '📦 ') + i.title, i.desc, link(i.stars ? `${i.stars} ⭐` : T.get, `item_${i.id}`));
+  for (const id of ['free', 'paid']) if (!$(id).children.length) $(id).append(el('small', T.empty));
+  return json('/api/bot');
+}).then(({ prices }) => {
+  for (const [plan, title] of [['d7', 7], ['d30', 30], ['d90', 90], ['d90tg', 90], ['d180tg', 180], ['d365tg', 365]].map(([p, n]) => [p, T.days.replace('{}', n) + (p.endsWith('tg') ? ' + Telegram Premium' : '')])) {
+    const b = el('button', `${prices[plan]} ⭐`);
+    b.onclick = () => buy(plan, b);
+    card($('plans'), title, T.pay, ...(plan.endsWith('tg') ? [] : [link(T.ask, `prem_${plan}`)]), b);
+  }
+}).catch(() => { note.textContent = T.fail; });
+</script>
+</body>
+</html>

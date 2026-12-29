@@ -9,6 +9,8 @@ module.exports = async (req, res) => {
     url: `https://${req.headers.host}/api/webhook`, secret_token: secret,
     allowed_updates: ['message', 'pre_checkout_query', 'callback_query', 'channel_post', 'edited_channel_post'],
   });
+  // botdagi "Do'kon" menyu tugmasi Mini App'ni ochadi
+  await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: "Premium", web_app: { url: `https://${req.headers.host}/` } } });
   const admin = (process.env.ADMIN_TELEGRAM_ID || '').trim();
   if (admin) {
     // admin botga hali /start bosmagan bo'lsa xato beradi: webhook baribir ulanadi

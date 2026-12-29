@@ -9,7 +9,7 @@ module.exports = async (req, res) => {
   const prices = await getPrices(db());
   const url = await tg('createInvoiceLink', {
     title: `Picogram Premium, ${PLANS[plan].title}`,
-    description: 'Picogram profil bezaklari',
+    description: PLANS[plan].gift ? `Picogram Premium va Telegram Premium (${PLANS[plan].gift.months} oy)` : 'Picogram Premium imkoniyatlari',
     payload: `${plan}:${userId}`,
     currency: 'XTR',
     prices: [{ label: PLANS[plan].title, amount: prices[plan] }],

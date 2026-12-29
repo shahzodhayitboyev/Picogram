@@ -86,7 +86,7 @@ function render(d) {
   kinds = d.kinds;
   $('new').replaceChildren(editor({}));
   $('list').replaceChildren(...d.items.map(editor));
-  const inputs = Object.entries({ d7: '7 kun', d30: '30 kun', d365: '365 kun' }).map(([p, t]) => [p, t, num(d.prices[p], 1)]);
+  const inputs = Object.entries({ d7: '7 kun', d30: '30 kun', d90: '3 oy', d90tg: '3 oy + Telegram Premium (kamida 1001)', d180tg: '6 oy + Telegram Premium (kamida 1501)', d365tg: '12 oy + Telegram Premium (kamida 2501)' }).map(([p, t]) => [p, t, num(d.prices[p], 1)]);
   const form = el('form', {}, ...inputs.map(([, t, i]) => field(t, i)), el('button', { textContent: 'Narxlarni saqlash' }));
   form.onsubmit = (e) => { e.preventDefault(); api({ action: 'plans', prices: Object.fromEntries(inputs.map(([p, , i]) => [p, Number(i.value)])) }); };
   $('plans').replaceChildren(el('details', {}, el('summary', { textContent: 'Narxlarni o‘zgartirish' }), form));

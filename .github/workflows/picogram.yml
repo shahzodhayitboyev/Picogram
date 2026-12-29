@@ -7,11 +7,9 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [Oddiy, Lite]
     steps:
+      - name: Joy bo'shatish
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -42,7 +40,6 @@ jobs:
           gradle-version: '9.9.2'
       - name: Picogramga aylantirish
         env:
-          PICOGRAM_LITE: ${{ matrix.variant == 'Lite' && '1' || '' }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           ADMIN_TELEGRAM_ID: ${{ secrets.ADMIN_TELEGRAM_ID }}
@@ -51,6 +48,8 @@ jobs:
         run: |
           cd "${SRC:-.}"
           python3 picogram/apply.py
+      - name: whisper.cpp kutubxonasi
+        run: cd "${SRC:-.}" && bash picogram/whisper/build.sh
       - name: Imzo kaliti
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -72,6 +71,6 @@ jobs:
         run: cd "${SRC:-.}" && gradle :TMessagesProj_App:assembleAfatRelease --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: Picogram-${{ matrix.variant }}-APK
+          name: Picogram-universal-APK
           path: ${{ env.SRC || '.' }}/TMessagesProj_App/build/outputs/apk/**/*.apk
           if-no-files-found: error
